@@ -22,11 +22,61 @@ socket.on('host:info', ({ url, qr }) => {
   joinBox.hidden = false;
 });
 
-socket.on('state', ({ car }) => {
+const hud = document.getElementById('hud');
+const banner = document.getElementById('banner');
+const action = document.getElementById('action');
+let phase = 'lobby';
+
+action.addEventListener('click', () => {
+  socket.emit(phase === 'countdown' || phase === 'racing' ? 'race:lobby' : 'race:start');
+  action.blur();
+});
+
+const back = document.getElementById('back');
+back.addEventListener('click', () => socket.emit('race:lobby'));
+
+const formatTime = (ms) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(1).padStart(4, '0')}`;
+
+function setText(element, text) {
+  element.hidden = !text;
+  if (element.textContent !== text) element.textContent = text;
+}
+
+function showRace(race, hasCar) {
+  phase = race.phase;
+  joinBox.hidden = phase !== 'lobby' || !document.getElementById('qr').src;
+  joinBox.classList.toggle('small', hasCar);
+  joinBox.classList.toggle('center', hasCar);
+
+  const first = race.standings[0];
+  let info = '';
+  let big = '';
+  if (phase === 'countdown') big = String(race.count);
+  if (phase === 'racing') {
+    if (race.time < 1000) big = 'GO!';
+    info = race.standings.map((r, i) => `${i + 1}. ${r.name}  LAP ${r.lap}/${race.laps}`).join('\n') + `\n${formatTime(race.time)}`;
+  }
+  if (phase === 'finished' && first) {
+    big = 'BİTTİ!';
+    info = race.standings
+      .map((r, i) => `${i + 1}. ${r.name}  ${r.finishTime === null ? '—' : formatTime(r.finishTime)}`).join('\n');
+  }
+  setText(hud, info);
+  hud.style.whiteSpace = 'pre';
+  setText(banner, big);
+  back.hidden = phase !== 'finished';
+  action.disabled = phase === 'lobby' && !hasCar;
+  const label = { lobby: 'BAŞLAT', countdown: 'LOBİYE DÖN', racing: 'LOBİYE DÖN', finished: 'TEKRAR OYNA' }[phase];
+  if (action.textContent !== label) action.textContent = label;
+}
+
+socket.on('state', ({ car, race }) => {
   snapshots.push({ time: performance.now(), car });
   if (snapshots.length > 10) snapshots.shift();
-  joinBox.classList.toggle('small', Boolean(car));
+  showRace(race, Boolean(car));
 });
+
+socket.on('track', (track) => { ground = makeGround(track); });
 
 function interpolatedCar(now) {
   const target = now - DELAY;
@@ -48,21 +98,51 @@ function interpolatedCar(now) {
   return snapshots.length ? snapshots[snapshots.length - 1].car : null;
 }
 
-// Benekli düz zemin, bir kez çizilir.
-function makeGround() {
+// Benekli zemin ve pist, pist verisi gelince bir kez çizilir.
+function makeGround(track) {
   const ground = document.createElement('canvas');
   ground.width = canvas.width;
   ground.height = canvas.height;
   const g = ground.getContext('2d');
-  g.fillStyle = '#3a3d45';
+  g.fillStyle = '#1f5c2e';
   g.fillRect(0, 0, ground.width, ground.height);
   for (let i = 0; i < 2500; i++) {
-    g.fillStyle = i % 2 ? '#44474f' : '#31343b';
+    g.fillStyle = i % 2 ? '#266b37' : '#1a5027';
     g.fillRect(Math.floor(Math.random() * 320) * 4, Math.floor(Math.random() * 180) * 4, 4, 4);
   }
-  g.strokeStyle = '#d33';
-  g.lineWidth = 8;
-  g.strokeRect(4, 4, ground.width - 8, ground.height - 8);
+  if (!track) return ground;
+
+  const path = new Path2D();
+  track.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
+  path.closePath();
+  const stroke = (color, width, dash = []) => {
+    g.strokeStyle = color;
+    g.lineWidth = width;
+    g.setLineDash(dash);
+    g.stroke(path);
+  };
+  const road = track.halfWidth * 2;
+  const outer = road + track.shoulder * 2;
+  g.lineJoin = 'round';
+  stroke('#d8d8d8', outer + 10);        // duvar
+  stroke('#3f9b4f', outer);             // çim şeridi
+  stroke('#eee', road + 14);            // kerb
+  stroke('#d33', road + 14, [18, 18]);
+  stroke('#33353b', road);              // asfalt
+
+  // Damalı start çizgisi.
+  const [[ax, ay], [bx, by]] = track.points;
+  g.save();
+  g.translate(ax, ay);
+  g.rotate(Math.atan2(by - ay, bx - ax));
+  const size = road / 14;
+  for (let row = 0; row < 14; row++) {
+    for (let col = 0; col < 2; col++) {
+      g.fillStyle = (row + col) % 2 ? '#000' : '#fff';
+      g.fillRect((col - 1) * size, -track.halfWidth + row * size, size, size);
+    }
+  }
+  g.restore();
   return ground;
 }
 
@@ -83,7 +163,7 @@ function makeCarSprite(color) {
   return sprite;
 }
 
-const ground = makeGround();
+let ground = makeGround(null);
 const carSprite = makeCarSprite('#ff2e2e');
 
 function draw(now) {

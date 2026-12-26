@@ -32,7 +32,7 @@ async function setup(t, options) {
   };
   const host = async () => {
     const socket = await connect();
-    socket.on('state', (s) => { socket.car = s.car; });
+    socket.on('state', (s) => { socket.car = s.car; socket.race = s.race; });
     const info = next(socket, 'host:info');
     socket.emit('host:join', { origin: 'https://ornek.trycloudflare.com' });
     socket.info = await info;
@@ -57,14 +57,14 @@ test('telefon gazı arabayı sürer; girdi kesilince bırakılmış sayılır', 
   const phone = await join('a');
   assert.strictEqual(phone.role, 'driver');
   await sleep(100);
-  const startY = screen.car.y;
+  const startX = screen.car.x;
   phone.socket.emit('input', { gas: true });
   await sleep(100);
-  assert.ok(screen.car.y < startY);
+  assert.ok(screen.car.x > startX);
   await sleep(2500);
-  const y = screen.car.y;
+  const x = screen.car.x;
   await sleep(200);
-  assert.ok(Math.abs(screen.car.y - y) < 10, 'araba durmaya yakın olmalı');
+  assert.ok(Math.abs(screen.car.x - x) < 10, 'araba durmaya yakın olmalı');
 });
 
 test('ikinci telefon bekler, sürücü süresinde dönmezse sırayı alır', async (t) => {
@@ -81,17 +81,53 @@ test('aynı playerId süresinde dönerse araba kaldığı yerde', async (t) => {
   const { join, host } = await setup(t, { graceMs: 1000 });
   const screen = await host();
   const first = await join('a');
+  await sleep(100);
+  const startX = screen.car.x;
   first.socket.emit('input', { gas: true });
   await sleep(300);
   first.socket.close();
   await sleep(100);
   assert.strictEqual(screen.car.ghost, true);
-  const startY = 360;
   const again = await join('a');
   assert.strictEqual(again.role, 'driver');
   await sleep(100);
   assert.strictEqual(screen.car.ghost, false);
-  assert.ok(screen.car.y < startY);
+  assert.ok(screen.car.x > startX);
+});
+
+test('geri sayımda araba kıpırdamaz, sonra yarışır; lobiye dönülür', async (t) => {
+  const { join, host } = await setup(t, { countdownMs: 400 });
+  const screen = await host();
+  const phone = await join('a');
+  await sleep(100);
+  const startX = screen.car.x;
+  phone.socket.emit('race:start');
+  phone.socket.emit('input', { gas: true });
+  await sleep(200);
+  assert.strictEqual(screen.race.phase, 'countdown');
+  assert.strictEqual(screen.car.x, startX);
+  await sleep(400);
+  assert.strictEqual(screen.race.phase, 'racing');
+  assert.ok(screen.car.x > startX);
+  screen.emit('race:lobby');
+  await sleep(100);
+  assert.strictEqual(screen.race.phase, 'lobby');
+});
+
+test('bekleyen telefon yarışı başlatamaz; sürücü ayrılınca lobiye dönülür', async (t) => {
+  const { join, host } = await setup(t, { graceMs: 100 });
+  const screen = await host();
+  const first = await join('a');
+  const second = await join('b');
+  second.socket.emit('race:start');
+  await sleep(100);
+  assert.strictEqual(screen.race.phase, 'lobby');
+  first.socket.emit('race:start');
+  await sleep(100);
+  assert.strictEqual(screen.race.phase, 'countdown');
+  first.socket.close();
+  await sleep(250);
+  assert.strictEqual(screen.race.phase, 'lobby');
 });
 
 test('girdi yalnız gerçek boolean kabul eder', () => {

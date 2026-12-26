@@ -17,12 +17,14 @@
       font: bold 26px "Courier New", monospace; padding: 0; }
     #gas { flex: 2; background: #146b2e; }
     button.down { background: #ffd400; color: #000; }
+    #start { flex: none; margin: 0 10px; height: 52px; font-size: 20px; background: #ffd400; color: #000; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <header id="name">P1</header>
   <div id="status">Bağlanıyor…</div>
+  <button id="start" hidden>YARIŞI BAŞLAT</button>
   <div id="pad" hidden>
     <button id="gas" data-key="gas">GAZ</button>
     <button data-key="left">◀<br>SOL</button>

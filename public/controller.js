@@ -71,6 +71,7 @@ socket.on('connect', () => {
 socket.on('disconnect', () => {
   releaseAll();
   pad.hidden = true;
+  startButton.hidden = true;
   statusEl.textContent = 'Bağlantı koptu, yeniden deneniyor…';
 });
 
@@ -80,10 +81,32 @@ const MESSAGES = {
   replaced: 'Kontrol başka sekmeye geçti.',
 };
 
+const startButton = document.getElementById('start');
+let myRole = null;
+let phase = 'lobby';
+
+const PHASES = { countdown: 'Hazır ol…', racing: 'Yarış başladı!', finished: 'Yarış bitti!' };
+
+function render() {
+  const driving = myRole === 'driver';
+  pad.hidden = !driving;
+  startButton.hidden = !driving || (phase !== 'lobby' && phase !== 'finished');
+  startButton.textContent = phase === 'finished' ? 'TEKRAR OYNA' : 'YARIŞI BAŞLAT';
+  statusEl.textContent = (driving && PHASES[phase]) || MESSAGES[myRole] || '';
+}
+
+// touchstart engellendiği için telefonda 'click' oluşmaz, pointerup kullanılır.
+startButton.addEventListener('pointerup', () => socket.emit('race:start'));
+
 socket.on('role', ({ role }) => {
   releaseAll();
-  pad.hidden = role !== 'driver';
-  statusEl.textContent = MESSAGES[role] || '';
+  myRole = role;
+  render();
+});
+
+socket.on('race', (race) => {
+  phase = race.phase;
+  render();
 });
 
 setInterval(send, 100);
