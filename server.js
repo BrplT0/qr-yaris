@@ -5,7 +5,7 @@ const http = require('node:http');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
-const { createCar, stepCar, collideCars } = require('./game/physics');
+const { createCar, stepCar, collideCars, isDrifting } = require('./game/physics');
 const { OVAL } = require('./game/tracks');
 const { LAPS, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
 const { pickColor } = require('./game/colors');
@@ -245,6 +245,7 @@ function createGameServer({
     return {
       cars: list.filter((p) => p.car).map((p) => ({
         id: p.id, x: p.car.x, y: p.car.y, angle: p.car.angle, ghost: !connected(p), name: p.name, color: p.color,
+        speed: Math.hypot(p.car.vx, p.car.vy), drift: isDrifting(p.car),
       })),
       players: list.map((p) => ({
         name: p.name, color: p.color, moderator: p.playerId === moderatorId, connected: connected(p),

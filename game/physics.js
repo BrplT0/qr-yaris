@@ -20,6 +20,7 @@ const CAR = {
   hitSpeed: 40,     // bundan sert temas kıvılcım ve yavaşlama getirir
   slowTime: 0.4,    // s
   slowFactor: 0.6,
+  driftSpeed: 70,   // bu yanal hızın üstünde iz bırakılır
 };
 
 const MAX_DT = 0.05;
@@ -118,4 +119,6 @@ function collideCars(cars) {
   return { cars: next, hits };
 }
 
-module.exports = { WORLD, CAR, MAX_DT, createCar, stepCar, collideCars };
+const isDrifting = (car) => Math.abs(car.vy * Math.cos(car.angle) - car.vx * Math.sin(car.angle)) > CAR.driftSpeed;
+
+module.exports = { WORLD, CAR, MAX_DT, createCar, stepCar, collideCars, isDrifting };

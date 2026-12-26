@@ -32,6 +32,7 @@
     #action { position: absolute; right: 1vmin; bottom: 1vmin; font: bold 2.4vmin "Courier New", monospace; padding: 1.2vmin 2vmin;
       background: #ffd400; border: 3px solid #fff; cursor: pointer; }
     #back { position: absolute; left: 1vmin; bottom: 1vmin; font: bold 2.4vmin "Courier New", monospace; padding: 1.2vmin 2vmin; cursor: pointer; }
+    #sound { position: absolute; right: 1vmin; top: 1vmin; font: bold 2vmin "Courier New", monospace; padding: 1vmin 1.5vmin; cursor: pointer; }
     #action:disabled { opacity: .4; cursor: default; }
     [hidden] { display: none !important; }
   </style>
@@ -60,9 +61,12 @@
     <div id="banner" hidden></div>
     <button id="action" disabled>BAŞLAT</button>
     <button id="back" hidden>LOBİYE DÖN</button>
+    <button id="sound">🔊 Sesi Aç</button>
     <div id="offline" hidden>Sunucu bağlantısı yok…</div>
   </div>
   <script src="/socket.io/socket.io.min.js"></script>
+  <script src="/art.js"></script>
+  <script src="/audio.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

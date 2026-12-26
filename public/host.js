@@ -15,7 +15,10 @@ socket.on('connect', () => {
   snapshots = [];
   socket.emit('host:join', { origin: location.origin });
 });
-socket.on('disconnect', () => { offline.hidden = false; });
+socket.on('disconnect', () => {
+  offline.hidden = false;
+  sound.motor(0);
+});
 
 socket.on('host:info', ({ url, qr }) => {
   if (qr) {
@@ -60,7 +63,7 @@ function showRoom({ race, players, settings }) {
   const lobby = phase === 'lobby';
   joinBox.hidden = !lobby || players.length > 0 || !$('qr').getAttribute('src');
   $('lobby').hidden = !lobby || players.length === 0;
-  $('hud').hidden = phase !== 'racing' && phase !== 'finished';
+  $('hud').hidden = phase !== 'racing';
   back.hidden = phase !== 'finished';
   action.disabled = lobby && players.length === 0;
   const label = { lobby: 'BAŞLAT', countdown: 'LOBİYE DÖN', racing: 'LOBİYE DÖN', finished: 'TEKRAR OYNA' }[phase];
@@ -69,7 +72,6 @@ function showRoom({ race, players, settings }) {
   let big = '';
   if (phase === 'countdown') big = String(race.count);
   if (phase === 'racing' && race.time < 1000) big = 'GO!';
-  if (phase === 'finished') big = 'BİTTİ!';
   setText(banner, big);
 
   const rows = race.standings.map((r, i) => {
@@ -78,6 +80,9 @@ function showRoom({ race, players, settings }) {
     else if (phase === 'finished') result = '—';
     return { color: r.color, text: `${i + 1}. ${r.name.padEnd(10)} ${result}` };
   });
+  if (phase === 'finished') {
+    results = race.standings.map((r) => ({ ...r, result: r.finishTime === null ? '—' : formatTime(r.finishTime) }));
+  }
   if (phase === 'racing') setText($('clock'), formatTime(race.time));
   else setText($('clock'), '');
 
@@ -107,8 +112,26 @@ socket.on('state', (state) => {
       sparks.push({ x: hit.x, y: hit.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, born: performance.now() });
     }
   }
+  playSounds(state);
   showRoom(state);
 });
+
+let heard = { phase: 'lobby', count: 0, laps: 0 };
+
+function playSounds({ race, cars, sparks: hits }) {
+  const laps = race.standings.reduce((sum, r) => sum + r.lap + (r.finishTime === null ? 0 : 1), 0);
+  if (race.phase === 'countdown' && (heard.phase !== 'countdown' || race.count !== heard.count)) sound.beep();
+  if (race.phase === 'racing' && heard.phase === 'countdown') sound.go();
+  if (race.phase === 'racing' && heard.phase === 'racing' && laps > heard.laps) sound.lap();
+  if (race.phase === 'finished' && heard.phase === 'racing') sound.fanfare();
+  if (hits.length) sound.crash();
+  sound.motor(race.phase === 'finished' ? 0 : Math.max(0, ...cars.map((c) => c.speed)));
+  // Yeni yarışta eski drift izleri silinir.
+  if (race.phase !== heard.phase && (race.phase === 'countdown' || race.phase === 'lobby')) {
+    mg.clearRect(0, 0, marks.width, marks.height);
+  }
+  heard = { phase: race.phase, count: race.count, laps };
+}
 
 socket.on('track', (track) => {
   trackName = track.name;
@@ -135,112 +158,79 @@ function interpolatedCars(now) {
   return snapshots.length ? snapshots[snapshots.length - 1].cars : [];
 }
 
-// Benekli zemin ve pist, pist verisi gelince bir kez çizilir.
-function makeGround(track) {
-  const ground = document.createElement('canvas');
-  ground.width = canvas.width;
-  ground.height = canvas.height;
-  const g = ground.getContext('2d');
-  g.fillStyle = '#1f5c2e';
-  g.fillRect(0, 0, ground.width, ground.height);
-  for (let i = 0; i < 2500; i++) {
-    g.fillStyle = i % 2 ? '#266b37' : '#1a5027';
-    g.fillRect(Math.floor(Math.random() * 320) * 4, Math.floor(Math.random() * 180) * 4, 4, 4);
-  }
-  if (!track) return ground;
-
-  const path = new Path2D();
-  track.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
-  path.closePath();
-  const stroke = (color, width, dash = []) => {
-    g.strokeStyle = color;
-    g.lineWidth = width;
-    g.setLineDash(dash);
-    g.stroke(path);
-  };
-  const road = track.halfWidth * 2;
-  const outer = road + track.shoulder * 2;
-  g.lineJoin = 'round';
-  stroke('#d8d8d8', outer + 10);        // duvar
-  stroke('#3f9b4f', outer);             // çim şeridi
-  stroke('#eee', road + 14);            // kerb
-  stroke('#d33', road + 14, [18, 18]);
-  stroke('#33353b', road);              // asfalt
-
-  // Damalı start çizgisi.
-  const [[ax, ay], [bx, by]] = track.points;
-  g.save();
-  g.translate(ax, ay);
-  g.rotate(Math.atan2(by - ay, bx - ax));
-  const size = road / 14;
-  for (let row = 0; row < 14; row++) {
-    for (let col = 0; col < 2; col++) {
-      g.fillStyle = (row + col) % 2 ? '#000' : '#fff';
-      g.fillRect((col - 1) * size, -track.halfWidth + row * size, size, size);
-    }
-  }
-  g.restore();
-  return ground;
-}
-
-// 16x24 sprite, burnu yukarı bakar.
-function makeCarSprite(color) {
-  const sprite = document.createElement('canvas');
-  sprite.width = 16;
-  sprite.height = 24;
-  const s = sprite.getContext('2d');
-  const rect = (c, x, y, w, h) => { s.fillStyle = c; s.fillRect(x, y, w, h); };
-  rect('#fff', 2, 0, 12, 2);                       // ön kanat
-  rect(color, 6, 2, 4, 6);                         // burun
-  for (const x of [0, 12]) { rect('#000', x, 4, 4, 6); rect('#000', x, 15, 4, 6); } // lastikler
-  rect(color, 4, 8, 8, 13);                        // gövde
-  rect(color, 2, 11, 12, 4);                       // yan podlar
-  rect('#ffd400', 6, 11, 4, 4);                    // kask
-  rect('#fff', 2, 21, 12, 3);                      // arka kanat
-  return sprite;
-}
-
 let ground = makeGround(null);
 let trackName = '';
 const sprites = new Map();
+const rings = new Map();
+const cached = (map, make, color) => {
+  if (!map.has(color)) map.set(color, make(color));
+  return map.get(color);
+};
+const sprite = (color) => cached(sprites, makeCarSprite, color);
+
+// Drift izleri ayrı katmanda birikir ve yavaşça solar.
+const marks = document.createElement('canvas');
+marks.width = canvas.width;
+marks.height = canvas.height;
+const mg = marks.getContext('2d');
+let wheels = new Map();
+let fadedAt = 0;
+
+function drawMarks(cars, now) {
+  const next = new Map();
+  mg.strokeStyle = 'rgba(0,0,0,.45)';
+  mg.lineWidth = 5;
+  for (const car of cars) {
+    if (!car.drift) continue;
+    const fx = Math.cos(car.angle);
+    const fy = Math.sin(car.angle);
+    const rear = [-12, 12].map((side) => [car.x - fx * 12 - fy * side, car.y - fy * 12 + fx * side]);
+    const old = wheels.get(car.id);
+    if (old) {
+      mg.beginPath();
+      rear.forEach(([x, y], i) => { mg.moveTo(...old[i]); mg.lineTo(x, y); });
+      mg.stroke();
+    }
+    next.set(car.id, rear);
+  }
+  wheels = next;
+  if (now - fadedAt > 500) {
+    fadedAt = now;
+    mg.globalCompositeOperation = 'destination-out';
+    mg.fillStyle = 'rgba(0,0,0,.08)';
+    mg.fillRect(0, 0, marks.width, marks.height);
+    mg.globalCompositeOperation = 'source-over';
+  }
+  ctx.drawImage(marks, 0, 0);
+}
 
 function drawCar(car) {
-  if (!sprites.has(car.color)) sprites.set(car.color, makeCarSprite(car.color));
   ctx.save();
   ctx.globalAlpha = car.ghost ? 0.35 : 1;
   ctx.translate(car.x, car.y);
-  ctx.strokeStyle = car.color;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(0, 0, 27, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.save();
+  ctx.drawImage(cached(rings, makeRing, car.color), -40, -40);
   ctx.rotate(car.angle + Math.PI / 2);
-  ctx.drawImage(sprites.get(car.color), -16, -24, 32, 48);
-  ctx.restore();
+  ctx.drawImage(sprite(car.color), -16, -24, 32, 48);
   ctx.restore();
 }
 
-function drawName(car) {
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = '#000';
-  ctx.strokeText(car.name, car.x, car.y - 32);
-  ctx.fillStyle = car.color;
-  ctx.fillText(car.name, car.x, car.y - 32);
-}
+let results = [];
+const confetti = makeConfetti();
+const showFps = new URLSearchParams(location.search).has('fps');
+let fps = 60;
 
 let lastFrame = 0;
 function draw(now) {
-  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  const elapsed = (now - lastFrame) / 1000;
+  const dt = Math.min(elapsed, 0.05);
   lastFrame = now;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(ground, 0, 0);
 
   const cars = interpolatedCars(now);
+  drawMarks(cars, now);
   cars.forEach(drawCar);
-  ctx.font = 'bold 18px "Courier New", monospace';
-  ctx.textAlign = 'center';
-  cars.forEach(drawName);
+  for (const car of cars) drawTag(ctx, car.name, car.color, car.x, car.y - 38);
 
   sparks = sparks.filter((s) => now - s.born < 300);
   for (const s of sparks) {
@@ -249,6 +239,17 @@ function draw(now) {
     ctx.fillStyle = Math.random() < 0.5 ? '#ffd400' : '#fff';
     ctx.fillRect(s.x - 2, s.y - 2, 4, 4);
   }
+
+  if (phase === 'finished') drawPodium(ctx, results, sprite, confetti, dt, now);
+  if (showFps && elapsed > 0) {
+    fps += (1 / elapsed - fps) * 0.05;
+    drawTag(ctx, `${Math.round(fps)} FPS`, '#fff', 60, 20);
+  }
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
+
+$('sound').addEventListener('click', () => {
+  $('sound').textContent = sound.toggle() ? '🔇 Sesi Kapat' : '🔊 Sesi Aç';
+  $('sound').blur();
+});
