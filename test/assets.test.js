@@ -17,7 +17,7 @@ test('tarayıcı betikleri sözdizimi hatasız', () => {
 });
 
 test('telefon istemcisi 150 KB altında', () => {
-  const files = ['public/controller.html', 'public/controller.js', 'node_modules/socket.io/client-dist/socket.io.min.js'];
+  const files = ['public/controller.html', 'public/controller.js', 'public/vibe.js', 'node_modules/socket.io/client-dist/socket.io.min.js'];
   const total = files.reduce((sum, f) => sum + fs.statSync(path.join(root, f)).size, 0);
   assert.ok(total < 150 * 1024, `${total} bayt`);
 });

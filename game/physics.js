@@ -16,6 +16,11 @@ const CAR = {
   offRoad: 0.5,     // asfalt dışında en yüksek hız oranı
   offRoadBrake: 900,
   wallAlign: 2.5,   // duvara yaslanan burnu pist yönüne çeviren hız (rad/s)
+  wallBounce: 0.35, // duvara dik hızın geri dönen oranı
+  wallHitSpeed: 70, // bundan yavaş temas sekmez (yaslanıp gitmek)
+  wallBounceMin: 50,
+  wallBounceMax: 130,
+  wallMemory: 0.5,  // s; temas sürdükçe yeniden sekmez
   bounce: 0.9,      // çarpışmada sekme esnekliği
   hitSpeed: 40,     // bundan sert temas kıvılcım ve yavaşlama getirir
   slowTime: 0.4,    // s
@@ -72,28 +77,38 @@ function stepCar(car, input, dt, track = null) {
   x += vx * t;
   y += vy * t;
 
-  // Duvar: içeri it, duvara paralel hız bileşeni korunur.
+  // Duvar: içeri it, paralel hız korunur; sert ilk temasta az sekme.
   const r = CAR.radius;
   if (track) {
     const near = project(track, x, y);
     const max = track.halfWidth + track.shoulder - r;
-    if (near.dist > max) {
-      const nx = (x - near.x) / near.dist;
-      const ny = (y - near.y) / near.dist;
+    let touch = Math.max(0, (car.touch || 0) - t);
+    let wallHit = false;
+    const contact = near.dist > max;
+    const nx = near.dist ? (x - near.x) / near.dist : 0;
+    const ny = near.dist ? (y - near.y) / near.dist : 0;
+    if (contact) {
       x = near.x + nx * max;
       y = near.y + ny * max;
       const out = vx * nx + vy * ny;
-      if (out > 0) { vx -= out * nx; vy -= out * ny; }
-      if (input.gas && Math.cos(angle) * nx + Math.sin(angle) * ny > 0) {
-        // Burnu duvarın paralel yönlerinden yakın olanına çevir.
-        const along = Math.cos(angle) * near.tx + Math.sin(angle) * near.ty;
-        const dir = along < -0.2 ? -1 : 1;
-        const goal = Math.atan2(near.ty * dir, near.tx * dir);
-        const diff = Math.atan2(Math.sin(goal - angle), Math.cos(goal - angle));
-        angle += Math.sign(diff) * Math.min(Math.abs(diff), CAR.wallAlign * t);
+      if (out > 0) {
+        wallHit = touch === 0 && out > CAR.wallHitSpeed;
+        const back = wallHit ? Math.min(CAR.wallBounceMax, Math.max(CAR.wallBounceMin, out * CAR.wallBounce)) : 0;
+        vx -= (out + back) * nx;
+        vy -= (out + back) * ny;
       }
+      touch = CAR.wallMemory;
     }
-    return { x, y, angle, vx, vy, slow: slowLeft };
+    // Sekmeden hemen sonra da burun dönmeye devam eder, yoksa aynı açıyla geri çarpar.
+    if (touch > 0 && input.gas && near.dist > max - 30 && Math.cos(angle) * nx + Math.sin(angle) * ny > 0) {
+      // Burnu duvarın paralel yönlerinden yakın olanına çevir.
+      const along = Math.cos(angle) * near.tx + Math.sin(angle) * near.ty;
+      const dir = along < -0.2 ? -1 : 1;
+      const goal = Math.atan2(near.ty * dir, near.tx * dir);
+      const diff = Math.atan2(Math.sin(goal - angle), Math.cos(goal - angle));
+      angle += Math.sign(diff) * Math.min(Math.abs(diff), CAR.wallAlign * t);
+    }
+    return { x, y, angle, vx, vy, slow: slowLeft, touch, wallHit };
   }
   if (x < r) { x = r; vx = Math.max(0, vx); }
   if (x > WORLD.width - r) { x = WORLD.width - r; vx = Math.min(0, vx); }
@@ -126,7 +141,7 @@ function collideCars(cars) {
       b.vx += impulse * nx; b.vy += impulse * ny;
       if (closing > CAR.hitSpeed) {
         a.slow = b.slow = CAR.slowTime;
-        hits.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        hits.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, pair: [i, j] });
       }
     }
   }

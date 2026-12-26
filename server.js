@@ -10,6 +10,7 @@ const { TRACKS } = require('./game/tracks');
 const { LAPS, isWrongWay, resetRacer, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
 const { pickColor } = require('./game/colors');
 const { joinUrl, lanIp } = require('./game/join-url');
+const { createFeedback, feedback } = require('./game/feedback');
 
 const TICK_MS = 1000 / 60;
 const NAME_MAX = 10;
@@ -46,6 +47,7 @@ function createGameServer({
   let moderatorId = null;
   let race = createLobby();
   let sparks = [];
+  let events = { wall: 0, nitro: 0 }; // ekrandaki sesler için
   let nextNumber = 1;
   let sentRoom = '';
 
@@ -141,6 +143,7 @@ function createGameServer({
       nitro: 0,
       ghost: 0,
       boost: false,
+      feedback: createFeedback(),
     };
     players.set(playerId, player);
     if (!moderatorId) moderatorId = playerId;
@@ -267,12 +270,26 @@ function createGameServer({
       p.boost = driven.boost;
       p.ghost = Math.max(0, p.ghost - ms);
     }
+    const bumped = new Set();
     if (settings.chaos && race.phase === 'racing') {
       // Kopan (hayalet) ve bitiren arabalar çarpışmaz.
       const solid = driving.filter((p) => connected(p) && !isDone(p) && p.ghost <= 0);
       const { cars, hits } = collideCars(solid.map((p) => p.car));
       solid.forEach((p, i) => { p.car = cars[i]; });
-      sparks.push(...hits);
+      for (const { x, y, pair } of hits) {
+        sparks.push({ x, y });
+        pair.forEach((i) => bumped.add(solid[i]));
+      }
+    }
+    // Yalnız ilgili oyuncunun telefonu titrer.
+    for (const p of driving) {
+      const state = {
+        wallHit: p.car.wallHit, carHit: bumped.has(p), nitroPressed: !isDone(p) && p.input.nitro, boost: p.boost,
+      };
+      for (const event of feedback(p.feedback, state, ms)) {
+        if (event !== 'car') events[event]++;
+        io.to(p.socketId).emit('vibe', event === 'nitro' ? 'nitro' : 'hit');
+      }
     }
     for (const p of driving) updateRacer(track, race, p.playerId, p.car, ms);
   }
@@ -305,6 +322,7 @@ function createGameServer({
       })),
       settings,
       sparks,
+      events,
       race: {
         phase: race.phase,
         count: Math.ceil(race.countdown / 1000),
@@ -341,6 +359,7 @@ function createGameServer({
     if (tick % 2 === 0) {
       io.to('host').volatile.emit('state', snapshot());
       sparks = [];
+      events = { wall: 0, nitro: 0 };
     }
   }, TICK_MS);
 

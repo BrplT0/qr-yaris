@@ -162,6 +162,8 @@ document.addEventListener('pointerup', (e) => {
     .catch(() => { /* desteklenmiyorsa uyarı ekranı yeter */ });
 });
 
+socket.on('vibe', (type) => buzz(navigator, type));
+
 socket.on('hud', (hud) => {
   $('nitro').style.setProperty('--fill', `${Math.round(hud.nitro * 100)}%`);
   $('nitro').classList.toggle('empty', hud.nitro === 0 && !hud.boost);

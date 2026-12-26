@@ -17,7 +17,7 @@ socket.on('connect', () => {
 });
 socket.on('disconnect', () => {
   offline.hidden = false;
-  sound.motor(0);
+  sound.stop();
 });
 
 socket.on('host:info', ({ url, qr }) => {
@@ -122,21 +122,14 @@ socket.on('state', (state) => {
   showRoom(state);
 });
 
-let heard = { phase: 'lobby', count: 0, laps: 0 };
+let lastPhase = 'lobby';
 
-function playSounds({ race, cars, sparks: hits }) {
-  const laps = race.standings.reduce((sum, r) => sum + r.lap + (r.finishTime === null ? 0 : 1), 0);
-  if (race.phase === 'countdown' && (heard.phase !== 'countdown' || race.count !== heard.count)) sound.beep();
-  if (race.phase === 'racing' && heard.phase === 'countdown') sound.go();
-  if (race.phase === 'racing' && heard.phase === 'racing' && laps > heard.laps) sound.lap();
-  if (race.phase === 'finished' && heard.phase === 'racing') sound.fanfare();
-  if (hits.length) sound.crash();
-  sound.motor(race.phase === 'finished' ? 0 : Math.max(0, ...cars.map((c) => c.speed)));
+function playSounds(state) {
+  sound.update(state);
+  const next = state.race.phase;
   // Yeni yarışta eski drift izleri silinir.
-  if (race.phase !== heard.phase && (race.phase === 'countdown' || race.phase === 'lobby')) {
-    mg.clearRect(0, 0, marks.width, marks.height);
-  }
-  heard = { phase: race.phase, count: race.count, laps };
+  if (next !== lastPhase && (next === 'countdown' || next === 'lobby')) mg.clearRect(0, 0, marks.width, marks.height);
+  lastPhase = next;
 }
 
 socket.on('track', (track) => {
@@ -309,7 +302,19 @@ function draw(now) {
 }
 requestAnimationFrame(draw);
 
+const soundLabel = () => { $('sound').textContent = sound.on ? '🔇 Sesi Kapat' : '🔊 Sesi Aç'; };
+
 $('sound').addEventListener('click', () => {
-  $('sound').textContent = sound.toggle() ? '🔇 Sesi Kapat' : '🔊 Sesi Aç';
+  sound.toggle();
+  soundLabel();
   $('sound').blur();
 });
+
+// Yenilemeden sonra ses açık bırakıldıysa ilk tıklama ya da tuş geri getirir.
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, (e) => {
+    if (e.target === $('sound')) return;
+    sound.gesture();
+    soundLabel();
+  });
+}
