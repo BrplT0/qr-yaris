@@ -7,12 +7,13 @@ const joinBox = $('join');
 const offline = $('offline');
 const socket = io();
 
-const DELAY = 50; // ara değerleme gecikmesi (ms)
+const playout = createPlayout(); // ara değerleme saati
 let snapshots = [];
 
 socket.on('connect', () => {
   offline.hidden = true;
   snapshots = [];
+  playout.reset();
   socket.emit('host:join', { origin: location.origin });
 });
 socket.on('disconnect', () => {
@@ -109,8 +110,10 @@ function showRoom({ race, players, settings }) {
 }
 
 socket.on('state', (state) => {
-  snapshots.push({ time: performance.now(), cars: state.cars });
-  if (snapshots.length > 10) snapshots.shift();
+  perf.packet();
+  playout.add(state.t, performance.now());
+  snapshots.push({ time: state.t, cars: state.cars });
+  if (snapshots.length > 20) snapshots.shift();
   for (const hit of state.sparks) {
     for (let i = 0; i < 10; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -146,7 +149,7 @@ socket.on('track', (track) => {
 });
 
 function interpolatedCars(now) {
-  const target = now - DELAY;
+  const target = playout.time(now);
   for (let i = snapshots.length - 1; i > 0; i--) {
     const a = snapshots[i - 1];
     const b = snapshots[i];
@@ -271,6 +274,7 @@ function draw(now) {
   const elapsed = (now - lastFrame) / 1000;
   const dt = Math.min(elapsed, 0.05);
   lastFrame = now;
+  const begin = performance.now();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(ground, 0, 0);
 
@@ -296,8 +300,10 @@ function draw(now) {
   if (phase === 'finished') drawPodium(ctx, results, sprite, confetti, dt, now);
   if (showFps && elapsed > 0) {
     fps += (1 / elapsed - fps) * 0.05;
-    drawTag(ctx, `${Math.round(fps)} FPS`, '#fff', 60, 20);
+    drawTag(ctx, `${Math.round(fps)} FPS`, '#fff', 180, 710);
   }
+  perf.frame(now, cars, performance.now() - begin);
+  perf.draw(ctx, now);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);

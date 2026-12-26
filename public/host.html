@@ -7,7 +7,7 @@
   <style>
     html, body { margin: 0; height: 100%; background: #111; color: #fff; font-family: "Courier New", monospace; overflow: hidden; }
     body { display: flex; align-items: center; justify-content: center; }
-    #stage { position: relative; width: min(100vw, 177.78vh); aspect-ratio: 16 / 9; }
+    #stage { position: relative; width: min(100vw, 177.78vh); aspect-ratio: 16 / 9; container-type: size; }
     canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
     #join { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,.85);
       border: 4px solid #fff; padding: 2vmin; text-align: center; }
@@ -35,12 +35,15 @@
     #sound { position: absolute; right: 1vmin; top: 1vmin; font: bold 2vmin "Courier New", monospace; padding: 1vmin 1.5vmin; cursor: pointer; }
     #action:disabled { opacity: .4; cursor: default; }
     #lobby, #hud { background: rgba(0,0,0,.78); padding: 1vmin 1.6vmin; border: 2px solid #fff; }
+    #credits { position: absolute; left: .4cqh; top: .4cqh; font-size: 1.35cqh; line-height: 1.2; font-weight: bold;
+      color: #ffd400; background: rgba(0,0,0,.45); padding: .2cqh .4cqh; opacity: .75; pointer-events: none; white-space: nowrap; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <div id="stage">
     <canvas id="track" width="1280" height="720"></canvas>
+    <div id="credits">Made by Berat<br>· BrplT0</div>
     <div id="join" hidden>
       <h1>OKUT VE SÜR</h1>
       <img id="qr" alt="Katılım QR kodu">
@@ -68,6 +71,8 @@
   <script src="/socket.io/socket.io.min.js"></script>
   <script src="/art.js"></script>
   <script src="/audio.js"></script>
+  <script src="/perf.js"></script>
+  <script src="/playout.js"></script>
   <script src="/host.js"></script>
 </body>
 </html>

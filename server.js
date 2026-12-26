@@ -13,6 +13,8 @@ const { joinUrl, lanIp } = require('./game/join-url');
 const { createFeedback, feedback } = require('./game/feedback');
 
 const TICK_MS = 1000 / 60;
+// Windows zamanlayıcısı ~15,6 ms'lik dilimlerle çalışır: 16,7 ms istenirse ~31 ms'de uyanır.
+const WAKE_MS = 10;
 const NAME_MAX = 10;
 const RESET_GHOST_MS = 1500;
 const TRACK_LIST = Object.values(TRACKS).map(({ id, name }) => ({ id, name }));
@@ -30,6 +32,7 @@ function cleanName(raw) {
 
 function createGameServer({
   graceMs = 5000, inputTimeoutMs = 500, countdownMs = 3000, laps = LAPS, publicUrl = process.env.PUBLIC_URL,
+  onTick, // yalnız yük testi ölçümü için
 } = {}) {
   const app = express();
   const server = http.createServer(app);
@@ -50,6 +53,7 @@ function createGameServer({
   let events = { wall: 0, nitro: 0 }; // ekrandaki sesler için
   let nextNumber = 1;
   let sentRoom = '';
+  let steps = 0; // simüle edilen 60 Hz adım sayısı
 
   const connected = (p) => io.sockets.sockets.has(p.socketId);
   const roomInfo = () => ({ phase: race.phase, ...settings, tracks: TRACK_LIST });
@@ -313,6 +317,7 @@ function createGameServer({
   function snapshot() {
     const list = [...players.values()];
     return {
+      t: steps * TICK_MS, // ekran hareketi bu zamana göre oynatır
       cars: list.filter((p) => p.car).map((p) => ({
         id: p.id, x: p.car.x, y: p.car.y, angle: p.car.angle, ghost: !connected(p) || p.ghost > 0, boost: p.boost, wrong: wrongWay(p), name: p.name, color: p.color,
         speed: Math.hypot(p.car.vx, p.car.vy), drift: isDrifting(p.car),
@@ -336,32 +341,34 @@ function createGameServer({
     };
   }
 
-  // Tek oyun döngüsü.
+  // Tek oyun döngüsü: fizik sabit 60 Hz adımlarla, ekrana iki adımda bir (30 Hz).
   let last = performance.now();
-  let tick = 0;
+  let pending = 0; // henüz simüle edilmemiş süre
   const loop = setInterval(() => {
     const now = performance.now();
-    let elapsed = Math.min(now - last, 100);
+    pending += Math.min(now - last, 100);
     last = now;
 
     for (const p of players.values()) {
       if (Date.now() - p.inputAt > inputTimeoutMs) p.input = NO_INPUT;
     }
-    // Windows zamanlayıcısı düzensiz: geçen süreyi 60 Hz'lik adımlara böl.
-    while (elapsed > 0) {
-      const step = Math.min(elapsed, TICK_MS);
-      simulate(step);
-      elapsed -= step;
+    let send = false;
+    while (pending >= TICK_MS) {
+      simulate(TICK_MS);
+      pending -= TICK_MS;
+      steps++;
+      if (steps % 6 === 0) sendHud();
+      if (steps % 2 === 0) send = true;
     }
     announce();
 
-    if (++tick % 6 === 0) sendHud();
-    if (tick % 2 === 0) {
+    if (send) {
       io.to('host').volatile.emit('state', snapshot());
       sparks = [];
       events = { wall: 0, nitro: 0 };
     }
-  }, TICK_MS);
+    onTick?.(now, performance.now() - now);
+  }, WAKE_MS);
 
   function close() {
     clearInterval(loop);
