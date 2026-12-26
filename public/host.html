@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QR Yarış</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; color: #fff; font-family: "Courier New", monospace; overflow: hidden; }
+    body { display: flex; align-items: center; justify-content: center; }
+    #stage { position: relative; width: min(100vw, 177.78vh); aspect-ratio: 16 / 9; }
+    canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+    #join { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: rgba(0,0,0,.85);
+      border: 4px solid #fff; padding: 2vmin; text-align: center; }
+    #join img { width: 36vmin; height: 36vmin; image-rendering: pixelated; background: #fff; }
+    #url { font-size: 2.2vmin; margin-top: 1vmin; max-width: 46vmin; word-break: break-all; }
+    #join.small { left: auto; top: 1vmin; right: 1vmin; transform: none; padding: 1vmin; border-width: 2px; }
+    #join.small img { width: 14vmin; height: 14vmin; }
+    #join.small #url { font-size: 1.4vmin; max-width: 22vmin; }
+    #join.small h1 { display: none; }
+    h1 { margin: 0 0 1vmin; font-size: 4vmin; color: #ffd400; }
+    #offline { position: absolute; left: 1vmin; bottom: 1vmin; background: #c00; padding: 1vmin; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <canvas id="track" width="1280" height="720"></canvas>
+    <div id="join" hidden>
+      <h1>OKUT VE SÜR</h1>
+      <img id="qr" alt="Katılım QR kodu">
+      <div id="url"></div>
+    </div>
+    <div id="offline" hidden>Sunucu bağlantısı yok…</div>
+  </div>
+  <script src="/socket.io/socket.io.min.js"></script>
+  <script src="/host.js"></script>
+</body>
+</html>
