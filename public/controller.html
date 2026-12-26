@@ -17,14 +17,26 @@
       font: bold 26px "Courier New", monospace; padding: 0; }
     #gas { flex: 2; background: #146b2e; }
     button.down { background: #ffd400; color: #000; }
-    #start { flex: none; margin: 0 10px; height: 52px; font-size: 20px; background: #ffd400; color: #000; }
+    #menu { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px; }
+    #menu button, #menu input { flex: 1 1 130px; height: 48px; border: 3px solid #fff; border-radius: 10px; font: bold 16px "Courier New", monospace; }
+    #nameInput { min-width: 0; padding: 0 10px; background: #fff; color: #000; touch-action: manipulation;
+      user-select: text; -webkit-user-select: text; }
+    #menu button.on { background: #146b2e; }
+    #menu #start { background: #ffd400; color: #000; }
+    header { text-shadow: 0 0 4px #000, 0 0 4px #000; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <header id="name">P1</header>
   <div id="status">Bağlanıyor…</div>
-  <button id="start" hidden>YARIŞI BAŞLAT</button>
+  <div id="menu" hidden>
+    <input id="nameInput" maxlength="10" placeholder="Takma ad" autocomplete="off" enterkeyhint="done">
+    <button id="chaos" hidden></button>
+    <button id="autoGas" hidden></button>
+    <button id="start" hidden></button>
+    <button id="toLobby" hidden>LOBİYE DÖN</button>
+  </div>
   <div id="pad" hidden>
     <button id="gas" data-key="gas">GAZ</button>
     <button data-key="left">◀<br>SOL</button>

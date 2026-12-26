@@ -58,54 +58,94 @@ for (const button of buttons) {
 }
 
 document.addEventListener('contextmenu', (e) => e.preventDefault());
-document.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
-document.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
+// Ad kutusu dışında dokunma varsayılanları engellenir.
+for (const type of ['touchstart', 'touchmove']) {
+  document.addEventListener(type, (e) => { if (e.target.id !== 'nameInput') e.preventDefault(); }, { passive: false });
+}
 document.addEventListener('visibilitychange', () => { if (document.hidden) releaseAll(); });
 window.addEventListener('blur', releaseAll);
 
 socket.on('connect', () => {
   releaseAll();
-  socket.emit('player:join', { playerId });
+  socket.emit('player:join', { playerId, name: loadName() });
 });
+
+const $ = (id) => document.getElementById(id);
+const header = $('name');
+const menu = $('menu');
+const nameInput = $('nameInput');
+let you = null;
+let room = { phase: 'lobby', chaos: true, autoGas: false };
+
+function loadName() {
+  try { return localStorage.getItem('name') || ''; } catch { return ''; }
+}
+
+function render() {
+  const role = you && you.role;
+  const driving = role === 'driver';
+  const moderator = Boolean(you && you.moderator);
+  const lobby = room.phase === 'lobby';
+  const over = room.phase === 'finished';
+
+  if (you && you.color) {
+    header.style.background = you.color;
+    header.textContent = (you.moderator ? '👑 ' : '') + you.name;
+  }
+  pad.hidden = !driving;
+  $('gas').hidden = room.autoGas;
+  menu.hidden = !(role && role !== 'replaced' && (lobby || (over && moderator)));
+  nameInput.hidden = !lobby;
+  if (you && document.activeElement !== nameInput) nameInput.value = you.name || '';
+  for (const [id, label] of [['chaos', 'Kaos Modu'], ['autoGas', 'Otomatik Gaz']]) {
+    $(id).hidden = !(moderator && lobby);
+    $(id).textContent = (room[id] ? '[x] ' : '[ ] ') + label;
+    $(id).classList.toggle('on', room[id]);
+  }
+  $('start').hidden = !(moderator && (lobby || over));
+  $('start').textContent = over ? 'TEKRAR OYNA' : 'YARIŞI BAŞLAT';
+  $('toLobby').hidden = !(moderator && over);
+
+  let status = '';
+  if (role === 'replaced') status = 'Kontrol başka sekmeye geçti.';
+  else if (role === 'waiting') status = 'Yarış sürüyor, sonraki yarışı bekle…';
+  else if (role === 'driver') {
+    status = { lobby: moderator ? 'Moderatör sensin' : 'Moderatör başlatacak', countdown: 'Hazır ol…', racing: 'Yarış başladı!', finished: 'Yarış bitti!' }[room.phase];
+  }
+  statusEl.textContent = status;
+}
+
+// touchstart engellendiği için telefonda 'click' oluşmaz, pointerup kullanılır.
+const tap = (id, action) => $(id).addEventListener('pointerup', () => { nameInput.blur(); action(); });
+tap('start', () => socket.emit('race:start'));
+tap('toLobby', () => socket.emit('race:lobby'));
+for (const key of ['chaos', 'autoGas']) tap(key, () => socket.emit('settings', { [key]: !room[key] }));
+
+nameInput.addEventListener('input', () => {
+  const name = nameInput.value.trim();
+  if (!name) return;
+  try { localStorage.setItem('name', name); } catch { /* gizli mod */ }
+  socket.emit('name', name);
+});
+nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameInput.blur(); });
 
 socket.on('disconnect', () => {
   releaseAll();
   pad.hidden = true;
-  startButton.hidden = true;
+  menu.hidden = true;
   statusEl.textContent = 'Bağlantı koptu, yeniden deneniyor…';
 });
 
-const MESSAGES = {
-  driver: 'Sürüş sende!',
-  waiting: 'Araba dolu, sıranı bekle…',
-  replaced: 'Kontrol başka sekmeye geçti.',
-};
-
-const startButton = document.getElementById('start');
-let myRole = null;
-let phase = 'lobby';
-
-const PHASES = { countdown: 'Hazır ol…', racing: 'Yarış başladı!', finished: 'Yarış bitti!' };
-
-function render() {
-  const driving = myRole === 'driver';
-  pad.hidden = !driving;
-  startButton.hidden = !driving || (phase !== 'lobby' && phase !== 'finished');
-  startButton.textContent = phase === 'finished' ? 'TEKRAR OYNA' : 'YARIŞI BAŞLAT';
-  statusEl.textContent = (driving && PHASES[phase]) || MESSAGES[myRole] || '';
-}
-
-// touchstart engellendiği için telefonda 'click' oluşmaz, pointerup kullanılır.
-startButton.addEventListener('pointerup', () => socket.emit('race:start'));
-
-socket.on('role', ({ role }) => {
-  releaseAll();
-  myRole = role;
+socket.on('you', (data) => {
+  // Girdiler yalnız rol değişince sıfırlanır; ad yazarken tuşlar bırakılmaz.
+  if (!you || you.role !== data.role) releaseAll();
+  you = { ...you, ...data };
   render();
 });
 
-socket.on('race', (race) => {
-  phase = race.phase;
+socket.on('room', (data) => {
+  if (data.autoGas !== room.autoGas) releaseAll();
+  room = data;
   render();
 });
 

@@ -16,6 +16,10 @@ const CAR = {
   offRoad: 0.5,     // asfalt dışında en yüksek hız oranı
   offRoadBrake: 900,
   wallAlign: 2.5,   // duvara yaslanan burnu pist yönüne çeviren hız (rad/s)
+  bounce: 0.9,      // çarpışmada sekme esnekliği
+  hitSpeed: 40,     // bundan sert temas kıvılcım ve yavaşlama getirir
+  slowTime: 0.4,    // s
+  slowFactor: 0.6,
 };
 
 const MAX_DT = 0.05;
@@ -40,7 +44,9 @@ function stepCar(car, input, dt, track = null) {
   let side = -vx * fy + vy * fx;
 
   const offRoad = track !== null && project(track, x, y).dist > track.halfWidth;
-  const limit = CAR.maxSpeed * (offRoad ? CAR.offRoad : 1);
+  const slow = car.slow || 0;
+  const limit = CAR.maxSpeed * (offRoad ? CAR.offRoad : 1) * (slow > 0 ? CAR.slowFactor : 1);
+  const slowLeft = Math.max(0, slow - t);
   if (input.gas && forward < limit) forward = Math.min(limit, forward + CAR.accel * t);
   else if (!input.gas) forward *= Math.exp(-CAR.drag * t);
   if (forward > limit) forward = Math.max(limit, forward - CAR.offRoadBrake * t);
@@ -72,14 +78,44 @@ function stepCar(car, input, dt, track = null) {
         angle += Math.sign(diff) * Math.min(Math.abs(diff), CAR.wallAlign * t);
       }
     }
-    return { x, y, angle, vx, vy };
+    return { x, y, angle, vx, vy, slow: slowLeft };
   }
   if (x < r) { x = r; vx = Math.max(0, vx); }
   if (x > WORLD.width - r) { x = WORLD.width - r; vx = Math.min(0, vx); }
   if (y < r) { y = r; vy = Math.max(0, vy); }
   if (y > WORLD.height - r) { y = WORLD.height - r; vy = Math.min(0, vy); }
 
-  return { x, y, angle, vx, vy };
+  return { x, y, angle, vx, vy, slow: slowLeft };
 }
 
-module.exports = { WORLD, CAR, MAX_DT, createCar, stepCar };
+// Eşit kütleli daireler: üst üste binmeyi ayırır, normal yöndeki hızları sektirir.
+function collideCars(cars) {
+  const next = cars.map((c) => ({ ...c }));
+  const hits = [];
+  const min = CAR.radius * 2;
+  for (let i = 0; i < next.length; i++) {
+    for (let j = i + 1; j < next.length; j++) {
+      const a = next[i];
+      const b = next[j];
+      const dist = Math.hypot(b.x - a.x, b.y - a.y);
+      if (dist >= min) continue;
+      const nx = dist ? (b.x - a.x) / dist : 1;
+      const ny = dist ? (b.y - a.y) / dist : 0;
+      const push = (min - dist) / 2;
+      a.x -= nx * push; a.y -= ny * push;
+      b.x += nx * push; b.y += ny * push;
+      const closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny;
+      if (closing <= 0) continue;
+      const impulse = (closing * (1 + CAR.bounce)) / 2;
+      a.vx -= impulse * nx; a.vy -= impulse * ny;
+      b.vx += impulse * nx; b.vy += impulse * ny;
+      if (closing > CAR.hitSpeed) {
+        a.slow = b.slow = CAR.slowTime;
+        hits.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+      }
+    }
+  }
+  return { cars: next, hits };
+}
+
+module.exports = { WORLD, CAR, MAX_DT, createCar, stepCar, collideCars };

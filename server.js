@@ -5,12 +5,14 @@ const http = require('node:http');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
-const { createCar, stepCar } = require('./game/physics');
-const { OVAL, pointAt } = require('./game/tracks');
-const { LAPS, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
+const { createCar, stepCar, collideCars } = require('./game/physics');
+const { OVAL } = require('./game/tracks');
+const { LAPS, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
+const { pickColor } = require('./game/colors');
 const { joinUrl, lanIp } = require('./game/join-url');
 
 const TICK_MS = 1000 / 60;
+const NAME_MAX = 10;
 const NO_INPUT = Object.freeze({ gas: false, left: false, right: false, nitro: false });
 
 function cleanInput(raw) {
@@ -18,15 +20,13 @@ function cleanInput(raw) {
   return { gas: r.gas === true, left: r.left === true, right: r.right === true, nitro: r.nitro === true };
 }
 
-const GRID_BACK = 50; // start çizgisinin gerisi (px)
-
-function gridCar() {
-  const p = pointAt(OVAL, -GRID_BACK);
-  return createCar(p.x, p.y, p.angle);
+function cleanName(raw) {
+  if (typeof raw !== 'string') return '';
+  return [...raw.replace(/[\u0000-\u001f\u007f]/g, '').trim()].slice(0, NAME_MAX).join('').trim();
 }
 
 function createGameServer({
-  graceMs = 5000, inputTimeoutMs = 500, countdownMs = 3000, publicUrl = process.env.PUBLIC_URL,
+  graceMs = 5000, inputTimeoutMs = 500, countdownMs = 3000, laps = LAPS, publicUrl = process.env.PUBLIC_URL,
 } = {}) {
   const track = OVAL;
   const app = express();
@@ -38,48 +38,113 @@ function createGameServer({
   app.get('/controller', (req, res) => res.sendFile(path.join(publicDir, 'controller.html')));
   app.use(express.static(publicDir));
 
-  // Faz 1: tek sürücü yuvası, diğer telefonlar sırada bekler.
-  let driver = null; // { playerId, socketId, car, input, inputAt, removeTimer }
-  const waiting = new Map(); // socketId -> playerId
+  // playerId -> oyuncu; Map sırası katılım sırasıdır (moderatör devri buna göre).
+  const players = new Map();
+  const settings = { chaos: true, autoGas: false };
+  let moderatorId = null;
   let race = createLobby();
-  let sentPhase = race.phase;
+  let sparks = [];
+  let nextNumber = 1;
+  let sentRoom = '';
 
-  // Yarış durumu değiştiyse telefonlara ve ekrana bildir.
+  const connected = (p) => io.sockets.sockets.has(p.socketId);
+  const roomInfo = () => ({ phase: race.phase, ...settings });
+
+  // Değişen bilgiyi telefonlara bir kez gönderir.
   function announce() {
-    if (race.phase === sentPhase) return;
-    sentPhase = race.phase;
-    io.emit('race', { phase: race.phase });
+    const room = JSON.stringify(roomInfo());
+    if (room !== sentRoom) {
+      sentRoom = room;
+      io.emit('room', roomInfo());
+    }
+    for (const p of players.values()) {
+      const you = {
+        role: p.car ? 'driver' : 'waiting',
+        name: p.name,
+        color: p.color,
+        moderator: p.playerId === moderatorId,
+      };
+      const key = p.socketId + JSON.stringify(you);
+      if (key === p.sent) continue;
+      p.sent = key;
+      io.to(p.socketId).emit('you', you);
+    }
+  }
+
+  function placeOnGrid() {
+    [...players.values()].forEach((p, i) => {
+      const slot = gridSlot(track, i);
+      p.car = createCar(slot.x, slot.y, slot.angle);
+    });
   }
 
   function startRace() {
-    if (!driver || (race.phase !== 'lobby' && race.phase !== 'finished')) return;
-    driver.car = gridCar();
-    race = createRace(track, [[driver.playerId, driver.car]], { countdownMs });
+    if (!players.size || (race.phase !== 'lobby' && race.phase !== 'finished')) return;
+    placeOnGrid();
+    race = createRace(track, [...players.values()].map((p) => [p.playerId, p.car]), { countdownMs, laps });
+    // Sonuç listesi oyuncu ayrılsa da ad ve rengi bilsin.
+    for (const [id, racer] of race.racers) {
+      const p = players.get(id);
+      Object.assign(racer, { name: p.name, color: p.color });
+    }
     announce();
   }
 
   function backToLobby() {
     race = createLobby();
-    if (driver) driver.car = gridCar();
+    placeOnGrid();
     announce();
   }
 
-  function assignDriver(socket, playerId) {
-    driver = { playerId, socketId: socket.id, car: gridCar(), input: NO_INPUT, inputAt: 0, removeTimer: null };
-    waiting.delete(socket.id);
-    socket.emit('role', { role: 'driver' });
+  function removePlayer(playerId) {
+    players.delete(playerId);
+    if (moderatorId === playerId) {
+      const next = [...players.values()].find(connected) || players.values().next().value;
+      moderatorId = next ? next.playerId : null;
+    }
+    const racer = race.racers.get(playerId);
+    if (racer && racer.finishTime === null) race.racers.delete(playerId);
+    if (race.phase !== 'lobby' && (!players.size || !race.racers.size)) backToLobby();
+    else announce();
   }
 
-  function releaseDriver() {
-    driver = null;
-    backToLobby(); // yarışta katılan sonraki yarışı bekler
-    for (const [socketId, playerId] of waiting) {
-      const socket = io.sockets.sockets.get(socketId);
-      if (socket) return assignDriver(socket, playerId);
+  function addPlayer(socket, playerId, name) {
+    let number = 1;
+    const taken = new Set([...players.values()].map((p) => p.number));
+    while (taken.has(number)) number++;
+    const player = {
+      playerId,
+      socketId: socket.id,
+      id: nextNumber++, // ekrana giden kimlik; playerId gizli kalır
+      number,
+      name: name || `P${number}`,
+      color: pickColor(new Set([...players.values()].map((p) => p.color))),
+      car: null,
+      input: NO_INPUT,
+      inputAt: 0,
+      removeTimer: null,
+      sent: '',
+    };
+    players.set(playerId, player);
+    if (!moderatorId) moderatorId = playerId;
+    // Yarış sürerken katılan sonraki yarışı bekler.
+    if (race.phase === 'lobby') {
+      let i = 0;
+      let slot;
+      do slot = gridSlot(track, i++);
+      while (i < 64 && [...players.values()].some((p) => p.car && Math.hypot(p.car.x - slot.x, p.car.y - slot.y) < 45));
+      player.car = createCar(slot.x, slot.y, slot.angle);
     }
   }
 
   io.on('connection', (socket) => {
+    const me = () => {
+      const p = players.get(socket.data.playerId);
+      return p && p.socketId === socket.id ? p : null;
+    };
+    // Yarış komutları ve ayarlar yalnız büyük ekrandan ya da moderatörden.
+    const allowed = () => socket.rooms.has('host') || (me() !== null && me().playerId === moderatorId);
+
     socket.on('host:join', async (data) => {
       socket.join('host');
       socket.emit('track', {
@@ -98,45 +163,108 @@ function createGameServer({
     socket.on('player:join', (data) => {
       const playerId = data && data.playerId;
       if (typeof playerId !== 'string' || !playerId || playerId.length > 64) return;
-      socket.emit('race', { phase: race.phase });
+      if (socket.data.playerId && socket.data.playerId !== playerId) return;
+      socket.data.playerId = playerId;
 
-      if (driver && driver.playerId === playerId) {
-        // Aynı telefon geri döndü: araba kaldığı yerden devam eder.
-        if (driver.socketId !== socket.id) {
-          io.to(driver.socketId).emit('role', { role: 'replaced' });
-        }
-        clearTimeout(driver.removeTimer);
-        driver.socketId = socket.id;
-        driver.input = NO_INPUT;
-        waiting.delete(socket.id);
-        socket.emit('role', { role: 'driver' });
-      } else if (!driver) {
-        assignDriver(socket, playerId);
+      const player = players.get(playerId);
+      if (player) {
+        // Aynı telefon geri döndü: aynı renk ve ilerlemeyle devam eder.
+        if (player.socketId !== socket.id) io.to(player.socketId).emit('you', { role: 'replaced' });
+        clearTimeout(player.removeTimer);
+        player.socketId = socket.id;
+        player.input = NO_INPUT;
+        player.sent = '';
       } else {
-        waiting.set(socket.id, playerId);
-        socket.emit('role', { role: 'waiting' });
+        addPlayer(socket, playerId, cleanName(data.name));
       }
+      socket.emit('room', roomInfo());
+      announce();
     });
 
-    // Yarış komutları yalnız büyük ekrandan ya da sürücüden.
-    const allowed = () => socket.rooms.has('host') || (driver !== null && driver.socketId === socket.id);
+    socket.on('name', (value) => {
+      const player = me();
+      const name = cleanName(value);
+      if (!player || race.phase !== 'lobby' || !name) return;
+      player.name = name;
+      announce();
+    });
+
+    socket.on('settings', (data) => {
+      if (!allowed() || race.phase !== 'lobby' || !data) return;
+      for (const key of Object.keys(settings)) {
+        if (typeof data[key] === 'boolean') settings[key] = data[key];
+      }
+      announce();
+    });
+
     socket.on('race:start', () => { if (allowed()) startRace(); });
     socket.on('race:lobby', () => { if (allowed()) backToLobby(); });
 
     socket.on('input', (data) => {
-      if (!driver || driver.socketId !== socket.id) return;
-      driver.input = cleanInput(data);
-      driver.inputAt = Date.now();
+      const player = me();
+      if (!player) return;
+      player.input = cleanInput(data);
+      player.inputAt = Date.now();
     });
 
     socket.on('disconnect', () => {
-      waiting.delete(socket.id);
-      if (!driver || driver.socketId !== socket.id) return;
-      driver.input = NO_INPUT;
-      driver.removeTimer = setTimeout(releaseDriver, graceMs);
+      const player = me();
+      if (!player) return;
+      player.input = NO_INPUT;
+      player.removeTimer = setTimeout(removePlayer, graceMs, player.playerId);
     });
   });
 
+  const isDone = (p) => {
+    const racer = race.racers.get(p.playerId);
+    return race.phase === 'finished' || (racer !== undefined && racer.finishTime !== null);
+  };
+
+  function simulate(ms) {
+    tickRace(race, ms);
+    if (race.phase === 'countdown') return;
+    const driving = [...players.values()].filter((p) => p.car);
+    for (const p of driving) {
+      let input = p.input;
+      if (isDone(p)) input = NO_INPUT;
+      else if (settings.autoGas && race.phase === 'racing' && connected(p)) input = { ...input, gas: true };
+      p.car = stepCar(p.car, input, ms / 1000, track);
+    }
+    if (settings.chaos && race.phase === 'racing') {
+      // Kopan (hayalet) ve bitiren arabalar çarpışmaz.
+      const solid = driving.filter((p) => connected(p) && !isDone(p));
+      const { cars, hits } = collideCars(solid.map((p) => p.car));
+      solid.forEach((p, i) => { p.car = cars[i]; });
+      sparks.push(...hits);
+    }
+    for (const p of driving) updateRacer(track, race, p.playerId, p.car);
+  }
+
+  function snapshot() {
+    const list = [...players.values()];
+    return {
+      cars: list.filter((p) => p.car).map((p) => ({
+        id: p.id, x: p.car.x, y: p.car.y, angle: p.car.angle, ghost: !connected(p), name: p.name, color: p.color,
+      })),
+      players: list.map((p) => ({
+        name: p.name, color: p.color, moderator: p.playerId === moderatorId, connected: connected(p),
+      })),
+      settings,
+      sparks,
+      race: {
+        phase: race.phase,
+        count: Math.ceil(race.countdown / 1000),
+        time: race.time,
+        laps,
+        standings: standings(track, race).map(({ id, lap, finishTime }) => {
+          const { name, color } = race.racers.get(id);
+          return { name, color, lap, finishTime };
+        }),
+      },
+    };
+  }
+
+  // Tek oyun döngüsü.
   let last = performance.now();
   let tick = 0;
   const loop = setInterval(() => {
@@ -144,49 +272,29 @@ function createGameServer({
     let elapsed = Math.min(now - last, 100);
     last = now;
 
-    if (driver) {
-      if (Date.now() - driver.inputAt > inputTimeoutMs) driver.input = NO_INPUT;
-      // Windows zamanlayıcısı düzensiz: geçen süreyi 60 Hz'lik adımlara böl.
-      while (elapsed > 0) {
-        const step = Math.min(elapsed, TICK_MS);
-        tickRace(race, step);
-        if (race.phase !== 'countdown') {
-          const racer = race.racers.get(driver.playerId);
-          const done = race.phase === 'finished' || (racer && racer.finishTime !== null);
-          driver.car = stepCar(driver.car, done ? NO_INPUT : driver.input, step / 1000, track);
-          updateRacer(track, race, driver.playerId, driver.car);
-        }
-        elapsed -= step;
-      }
-      announce();
+    for (const p of players.values()) {
+      if (Date.now() - p.inputAt > inputTimeoutMs) p.input = NO_INPUT;
     }
+    // Windows zamanlayıcısı düzensiz: geçen süreyi 60 Hz'lik adımlara böl.
+    while (elapsed > 0) {
+      const step = Math.min(elapsed, TICK_MS);
+      simulate(step);
+      elapsed -= step;
+    }
+    announce();
 
     if (++tick % 2 === 0) {
-      let car = null;
-      if (driver) {
-        const { x, y, angle } = driver.car;
-        const connected = io.sockets.sockets.has(driver.socketId);
-        car = { x, y, angle, ghost: !connected };
-      }
-      io.to('host').volatile.emit('state', {
-        car,
-        race: {
-          phase: race.phase,
-          count: Math.ceil(race.countdown / 1000),
-          time: race.time,
-          laps: LAPS,
-          standings: standings(track, race).map(({ lap, finishTime }) => ({ name: 'P1', lap, finishTime })),
-        },
-      });
+      io.to('host').volatile.emit('state', snapshot());
+      sparks = [];
     }
   }, TICK_MS);
 
   function close() {
     clearInterval(loop);
-    if (driver) clearTimeout(driver.removeTimer);
-    driver = null;
+    for (const p of players.values()) clearTimeout(p.removeTimer);
+    players.clear();
+    moderatorId = null;
     race = createLobby();
-    waiting.clear();
     return new Promise((resolve) => io.close(() => resolve()));
   }
 
@@ -203,4 +311,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createGameServer, cleanInput };
+module.exports = { createGameServer, cleanInput, cleanName };

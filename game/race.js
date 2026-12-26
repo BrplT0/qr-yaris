@@ -1,12 +1,19 @@
 'use strict';
 
-const { project } = require('./tracks');
+const { project, pointAt } = require('./tracks');
 
 const LAPS = 3;
 const COUNTDOWN_MS = 3000;
 const FINISH_WINDOW_MS = 20000;
 const GATES = [0.2, 0.4, 0.6, 0.8]; // görünmez checkpoint'ler (pist uzunluğunun oranı)
 const MAX_JUMP = 100; // bir adımda bundan uzun ilerleme kestirmedir
+
+// 2'şerli kademeli grid: index 0 en öndedir.
+function gridSlot(track, index) {
+  const p = pointAt(track, -50 - Math.floor(index / 2) * 55 - (index % 2) * 25);
+  const side = index % 2 ? 35 : -35;
+  return { x: p.x - Math.sin(p.angle) * side, y: p.y + Math.cos(p.angle) * side, angle: p.angle };
+}
 
 function createLobby() {
   return { phase: 'lobby', countdown: 0, time: 0, firstFinish: null, racers: new Map() };
@@ -79,4 +86,4 @@ function standings(track, race) {
     });
 }
 
-module.exports = { LAPS, FINISH_WINDOW_MS, createLobby, createRace, updateRacer, tickRace, standings };
+module.exports = { LAPS, FINISH_WINDOW_MS, gridSlot, createLobby, createRace, updateRacer, tickRace, standings };

@@ -2,8 +2,9 @@
 
 const canvas = document.getElementById('track');
 const ctx = canvas.getContext('2d');
-const joinBox = document.getElementById('join');
-const offline = document.getElementById('offline');
+const $ = (id) => document.getElementById(id);
+const joinBox = $('join');
+const offline = $('offline');
 const socket = io();
 
 const DELAY = 50; // ara değerleme gecikmesi (ms)
@@ -17,22 +18,24 @@ socket.on('connect', () => {
 socket.on('disconnect', () => { offline.hidden = false; });
 
 socket.on('host:info', ({ url, qr }) => {
-  if (qr) document.getElementById('qr').src = qr;
-  document.getElementById('url').textContent = url || 'Ağ adresi bulunamadı';
-  joinBox.hidden = false;
+  if (qr) {
+    $('qr').src = qr;
+    $('qr2').src = qr;
+  }
+  $('url').textContent = url || 'Ağ adresi bulunamadı';
 });
 
-const hud = document.getElementById('hud');
-const banner = document.getElementById('banner');
-const action = document.getElementById('action');
+const banner = $('banner');
+const action = $('action');
+const back = $('back');
 let phase = 'lobby';
+let shown = '';
+let sparks = [];
 
 action.addEventListener('click', () => {
   socket.emit(phase === 'countdown' || phase === 'racing' ? 'race:lobby' : 'race:start');
   action.blur();
 });
-
-const back = document.getElementById('back');
 back.addEventListener('click', () => socket.emit('race:lobby'));
 
 const formatTime = (ms) => `${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(1).padStart(4, '0')}`;
@@ -42,60 +45,94 @@ function setText(element, text) {
   if (element.textContent !== text) element.textContent = text;
 }
 
-function showRace(race, hasCar) {
-  phase = race.phase;
-  joinBox.hidden = phase !== 'lobby' || !document.getElementById('qr').src;
-  joinBox.classList.toggle('small', hasCar);
-  joinBox.classList.toggle('center', hasCar);
-
-  const first = race.standings[0];
-  let info = '';
-  let big = '';
-  if (phase === 'countdown') big = String(race.count);
-  if (phase === 'racing') {
-    if (race.time < 1000) big = 'GO!';
-    info = race.standings.map((r, i) => `${i + 1}. ${r.name}  LAP ${r.lap}/${race.laps}`).join('\n') + `\n${formatTime(race.time)}`;
-  }
-  if (phase === 'finished' && first) {
-    big = 'BİTTİ!';
-    info = race.standings
-      .map((r, i) => `${i + 1}. ${r.name}  ${r.finishTime === null ? '—' : formatTime(r.finishTime)}`).join('\n');
-  }
-  setText(hud, info);
-  hud.style.whiteSpace = 'pre';
-  setText(banner, big);
-  back.hidden = phase !== 'finished';
-  action.disabled = phase === 'lobby' && !hasCar;
-  const label = { lobby: 'BAŞLAT', countdown: 'LOBİYE DÖN', racing: 'LOBİYE DÖN', finished: 'TEKRAR OYNA' }[phase];
-  if (action.textContent !== label) action.textContent = label;
+// Oyuncu adları yalnız textContent ile basılır.
+function chip(tag, color, text) {
+  const element = document.createElement(tag);
+  const dot = document.createElement('span');
+  dot.className = 'dot';
+  dot.style.background = color;
+  element.append(dot, document.createTextNode(text));
+  return element;
 }
 
-socket.on('state', ({ car, race }) => {
-  snapshots.push({ time: performance.now(), car });
+function showRoom({ race, players, settings }) {
+  phase = race.phase;
+  const lobby = phase === 'lobby';
+  joinBox.hidden = !lobby || players.length > 0 || !$('qr').getAttribute('src');
+  $('lobby').hidden = !lobby || players.length === 0;
+  $('hud').hidden = phase !== 'racing' && phase !== 'finished';
+  back.hidden = phase !== 'finished';
+  action.disabled = lobby && players.length === 0;
+  const label = { lobby: 'BAŞLAT', countdown: 'LOBİYE DÖN', racing: 'LOBİYE DÖN', finished: 'TEKRAR OYNA' }[phase];
+  if (action.textContent !== label) action.textContent = label;
+
+  let big = '';
+  if (phase === 'countdown') big = String(race.count);
+  if (phase === 'racing' && race.time < 1000) big = 'GO!';
+  if (phase === 'finished') big = 'BİTTİ!';
+  setText(banner, big);
+
+  const rows = race.standings.map((r, i) => {
+    let result = `LAP ${r.lap}/${race.laps}`;
+    if (r.finishTime !== null) result = formatTime(r.finishTime);
+    else if (phase === 'finished') result = '—';
+    return { color: r.color, text: `${i + 1}. ${r.name.padEnd(10)} ${result}` };
+  });
+  if (phase === 'racing') setText($('clock'), formatTime(race.time));
+  else setText($('clock'), '');
+
+  // DOM yalnız içerik değişince yenilenir.
+  const key = JSON.stringify([phase, players, settings, rows]);
+  if (key === shown) return;
+  shown = key;
+  $('mode').textContent = `${trackName} · ${settings.chaos ? 'Kaos Modu' : 'Temiz Yarış'}${settings.autoGas ? ' · Oto gaz' : ''}`;
+  $('cards').replaceChildren(...players.map((p) => {
+    const card = chip('div', p.color, `${p.moderator ? '👑 ' : ''}${p.name}`);
+    card.className = p.connected ? 'card' : 'card gone';
+    card.style.borderColor = p.color;
+    return card;
+  }));
+  $('list').style.gridTemplateRows = `repeat(${Math.max(1, Math.min(6, rows.length))}, auto)`;
+  $('list').style.fontSize = rows.length > 12 ? '1.6vmin' : '';
+  $('list').replaceChildren(...rows.map((r) => chip('div', r.color, r.text)));
+}
+
+socket.on('state', (state) => {
+  snapshots.push({ time: performance.now(), cars: state.cars });
   if (snapshots.length > 10) snapshots.shift();
-  showRace(race, Boolean(car));
+  for (const hit of state.sparks) {
+    for (let i = 0; i < 10; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 80 + Math.random() * 160;
+      sparks.push({ x: hit.x, y: hit.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, born: performance.now() });
+    }
+  }
+  showRoom(state);
 });
 
-socket.on('track', (track) => { ground = makeGround(track); });
+socket.on('track', (track) => {
+  trackName = track.name;
+  ground = makeGround(track);
+});
 
-function interpolatedCar(now) {
+function interpolatedCars(now) {
   const target = now - DELAY;
   for (let i = snapshots.length - 1; i > 0; i--) {
     const a = snapshots[i - 1];
     const b = snapshots[i];
     if (a.time <= target && b.time >= target) {
-      if (!a.car || !b.car) return b.car;
       const k = (target - a.time) / (b.time - a.time || 1);
-      const turn = Math.atan2(Math.sin(b.car.angle - a.car.angle), Math.cos(b.car.angle - a.car.angle));
-      return {
-        x: a.car.x + (b.car.x - a.car.x) * k,
-        y: a.car.y + (b.car.y - a.car.y) * k,
-        angle: a.car.angle + turn * k,
-        ghost: b.car.ghost,
-      };
+      const before = new Map(a.cars.map((c) => [c.id, c]));
+      return b.cars.map((car) => {
+        const old = before.get(car.id);
+        // Gride ışınlanan araba ara değerlenmez.
+        if (!old || Math.hypot(car.x - old.x, car.y - old.y) > 100) return car;
+        const turn = Math.atan2(Math.sin(car.angle - old.angle), Math.cos(car.angle - old.angle));
+        return { ...car, x: old.x + (car.x - old.x) * k, y: old.y + (car.y - old.y) * k, angle: old.angle + turn * k };
+      });
     }
   }
-  return snapshots.length ? snapshots[snapshots.length - 1].car : null;
+  return snapshots.length ? snapshots[snapshots.length - 1].cars : [];
 }
 
 // Benekli zemin ve pist, pist verisi gelince bir kez çizilir.
@@ -164,29 +201,53 @@ function makeCarSprite(color) {
 }
 
 let ground = makeGround(null);
-const carSprite = makeCarSprite('#ff2e2e');
+let trackName = '';
+const sprites = new Map();
 
+function drawCar(car) {
+  if (!sprites.has(car.color)) sprites.set(car.color, makeCarSprite(car.color));
+  ctx.save();
+  ctx.globalAlpha = car.ghost ? 0.35 : 1;
+  ctx.translate(car.x, car.y);
+  ctx.strokeStyle = car.color;
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(0, 0, 27, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.save();
+  ctx.rotate(car.angle + Math.PI / 2);
+  ctx.drawImage(sprites.get(car.color), -16, -24, 32, 48);
+  ctx.restore();
+  ctx.restore();
+}
+
+function drawName(car) {
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#000';
+  ctx.strokeText(car.name, car.x, car.y - 32);
+  ctx.fillStyle = car.color;
+  ctx.fillText(car.name, car.x, car.y - 32);
+}
+
+let lastFrame = 0;
 function draw(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(ground, 0, 0);
 
-  const car = interpolatedCar(now);
-  if (car) {
-    ctx.save();
-    ctx.globalAlpha = car.ghost ? 0.35 : 1;
-    ctx.translate(car.x, car.y);
-    ctx.strokeStyle = '#ff2e2e';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 30, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.font = 'bold 18px "Courier New", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('P1', 0, -36);
-    ctx.rotate(car.angle + Math.PI / 2);
-    ctx.drawImage(carSprite, -16, -24, 32, 48);
-    ctx.restore();
+  const cars = interpolatedCars(now);
+  cars.forEach(drawCar);
+  ctx.font = 'bold 18px "Courier New", monospace';
+  ctx.textAlign = 'center';
+  cars.forEach(drawName);
+
+  sparks = sparks.filter((s) => now - s.born < 300);
+  for (const s of sparks) {
+    s.x += s.vx * dt;
+    s.y += s.vy * dt;
+    ctx.fillStyle = Math.random() < 0.5 ? '#ffd400' : '#fff';
+    ctx.fillRect(s.x - 2, s.y - 2, 4, 4);
   }
   requestAnimationFrame(draw);
 }

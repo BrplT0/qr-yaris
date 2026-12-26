@@ -26,13 +26,15 @@ async function setup(t, options) {
   };
   const join = async (playerId) => {
     const socket = await connect();
-    const role = next(socket, 'role');
+    socket.on('you', (y) => { socket.you = y; });
+    socket.on('room', (r) => { socket.room = r; });
+    const first = next(socket, 'you');
     socket.emit('player:join', { playerId });
-    return { socket, role: (await role).role };
+    return { socket, role: (await first).role };
   };
   const host = async () => {
     const socket = await connect();
-    socket.on('state', (s) => { socket.car = s.car; socket.race = s.race; });
+    socket.on('state', (s) => { socket.state = s; socket.car = s.cars[0]; socket.race = s.race; });
     const info = next(socket, 'host:info');
     socket.emit('host:join', { origin: 'https://ornek.trycloudflare.com' });
     socket.info = await info;
@@ -65,16 +67,6 @@ test('telefon gazı arabayı sürer; girdi kesilince bırakılmış sayılır', 
   const x = screen.car.x;
   await sleep(200);
   assert.ok(Math.abs(screen.car.x - x) < 10, 'araba durmaya yakın olmalı');
-});
-
-test('ikinci telefon bekler, sürücü süresinde dönmezse sırayı alır', async (t) => {
-  const { join } = await setup(t, { graceMs: 100 });
-  const first = await join('a');
-  const second = await join('b');
-  assert.strictEqual(second.role, 'waiting');
-  const promoted = next(second.socket, 'role');
-  first.socket.close();
-  assert.strictEqual((await promoted).role, 'driver');
 });
 
 test('aynı playerId süresinde dönerse araba kaldığı yerde', async (t) => {
@@ -114,20 +106,87 @@ test('geri sayımda araba kıpırdamaz, sonra yarışır; lobiye dönülür', as
   assert.strictEqual(screen.race.phase, 'lobby');
 });
 
-test('bekleyen telefon yarışı başlatamaz; sürücü ayrılınca lobiye dönülür', async (t) => {
+test('8 telefon: benzersiz renk, üst üste binmeyen grid, yarış ve tekrar oyna', { timeout: 40000 }, async (t) => {
+  const { join, host } = await setup(t, { countdownMs: 200, laps: 1 });
+  const screen = await host();
+  const phones = [];
+  for (let i = 0; i < 8; i++) phones.push(await join(`p${i}`));
+  await sleep(100);
+  assert.strictEqual(new Set(phones.map((p) => p.socket.you.color)).size, 8);
+  assert.deepStrictEqual(phones.map((p) => p.socket.you.moderator), [true, false, false, false, false, false, false, false]);
+
+  phones[0].socket.emit('race:start');
+  await sleep(100);
+  const { cars } = screen.state;
+  assert.strictEqual(cars.length, 8);
+  for (const a of cars) {
+    for (const b of cars) {
+      if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= 40);
+    }
+  }
+  const gas = setInterval(() => phones.forEach((p) => p.socket.emit('input', { gas: true })), 100);
+  t.after(() => clearInterval(gas));
+  for (let i = 0; i < 300 && screen.race.phase !== 'finished'; i++) await sleep(100);
+  assert.strictEqual(screen.race.phase, 'finished');
+  assert.strictEqual(screen.race.standings.length, 8);
+  assert.ok(screen.race.standings[0].finishTime > 0);
+  phones[0].socket.emit('race:start');
+  await sleep(100);
+  assert.strictEqual(screen.race.phase, 'countdown');
+});
+
+test('yalnız moderatör komut verir; moderatör ayrılınca sıradakine geçer', async (t) => {
   const { join, host } = await setup(t, { graceMs: 100 });
   const screen = await host();
   const first = await join('a');
   const second = await join('b');
   second.socket.emit('race:start');
+  second.socket.emit('settings', { chaos: false });
   await sleep(100);
   assert.strictEqual(screen.race.phase, 'lobby');
-  first.socket.emit('race:start');
+  assert.strictEqual(screen.state.settings.chaos, true);
+  first.socket.emit('settings', { chaos: false, autoGas: 'evet' });
   await sleep(100);
-  assert.strictEqual(screen.race.phase, 'countdown');
+  assert.deepStrictEqual(screen.state.settings, { chaos: false, autoGas: false });
   first.socket.close();
   await sleep(250);
+  assert.strictEqual(second.socket.you.moderator, true);
+  assert.strictEqual(screen.state.players.length, 1);
+});
+
+test('yarışta katılan bekler; herkes ayrılırsa lobiye dönülür', async (t) => {
+  const { join, host } = await setup(t, { graceMs: 100 });
+  const screen = await host();
+  const first = await join('a');
+  first.socket.emit('race:start');
+  await sleep(100);
+  const late = await join('b');
+  assert.strictEqual(late.role, 'waiting');
+  screen.emit('race:lobby');
+  await sleep(100);
+  assert.strictEqual(late.socket.you.role, 'driver');
+  first.socket.emit('race:start');
+  screen.emit('race:start');
+  await sleep(100);
+  first.socket.close();
+  late.socket.close();
+  await sleep(250);
   assert.strictEqual(screen.race.phase, 'lobby');
+  assert.strictEqual(screen.state.players.length, 0);
+});
+
+test('takma ad en çok 10 karakter ve yeniden bağlanınca renk korunur', async (t) => {
+  const { join, host } = await setup(t, { graceMs: 1000 });
+  const screen = await host();
+  const phone = await join('a');
+  phone.socket.emit('name', '  <b>çokuzunbirad</b>  ');
+  await sleep(100);
+  assert.strictEqual(screen.state.players[0].name, '<b>çokuzun');
+  const { color } = phone.socket.you;
+  phone.socket.close();
+  const again = await join('a');
+  assert.strictEqual(again.socket.you.color, color);
+  assert.strictEqual(screen.state.players.length, 1);
 });
 
 test('girdi yalnız gerçek boolean kabul eder', () => {
