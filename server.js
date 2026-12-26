@@ -5,7 +5,7 @@ const http = require('node:http');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
-const { CAR, createCar, stepCar, collideCars, isDrifting } = require('./game/physics');
+const { createCar, driveCar, collideCars, isDrifting } = require('./game/physics');
 const { TRACKS } = require('./game/tracks');
 const { LAPS, isWrongWay, resetRacer, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
 const { pickColor } = require('./game/colors');
@@ -52,8 +52,8 @@ function createGameServer({
   const connected = (p) => io.sockets.sockets.has(p.socketId);
   const roomInfo = () => ({ phase: race.phase, ...settings, tracks: TRACK_LIST });
   const trackInfo = () => {
-    const { name, theme, panelY, points, halfWidth, shoulder } = track;
-    return { name, theme, panelY, points, halfWidth, shoulder };
+    const { name, theme, panelY, listRows, points, halfWidth, shoulder, scenery } = track;
+    return { name, theme, panelY, listRows, points, halfWidth, shoulder, scenery };
   };
 
   function resetCarState(p) {
@@ -259,14 +259,12 @@ function createGameServer({
     if (race.phase === 'countdown') return;
     const driving = [...players.values()].filter((p) => p.car);
     for (const p of driving) {
-      let input = p.input;
-      if (isDone(p)) input = NO_INPUT;
-      else if (settings.autoGas && race.phase === 'racing' && connected(p)) input = { ...input, gas: true };
-      p.boost = input.nitro && p.nitro > 0;
-      p.car = stepCar(p.car, { ...input, boost: p.boost }, ms / 1000, track);
-      // Depo yalnız driftle dolar.
-      if (p.boost) p.nitro = Math.max(0, p.nitro - CAR.nitroUse * (ms / 1000));
-      else if (isDrifting(p.car)) p.nitro = Math.min(1, p.nitro + CAR.nitroFill * (ms / 1000));
+      const done = isDone(p);
+      const autoGas = !done && settings.autoGas && race.phase === 'racing' && connected(p);
+      const driven = driveCar(p.car, { input: done ? NO_INPUT : p.input, nitro: p.nitro, autoGas }, ms / 1000, track);
+      p.car = driven.car;
+      p.nitro = driven.nitro;
+      p.boost = driven.boost;
       p.ghost = Math.max(0, p.ghost - ms);
     }
     if (settings.chaos && race.phase === 'racing') {
@@ -287,7 +285,7 @@ function createGameServer({
   // Telefona nitro deposu ve ters yön uyarısı (değişince).
   function sendHud() {
     for (const p of players.values()) {
-      const hud = { nitro: Math.round(p.nitro * 20) / 20, wrong: wrongWay(p) };
+      const hud = { nitro: Math.ceil(p.nitro * 20) / 20, boost: p.boost, wrong: wrongWay(p) };
       const key = JSON.stringify(hud);
       if (key === p.hud) continue;
       p.hud = key;

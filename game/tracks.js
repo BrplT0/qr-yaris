@@ -83,6 +83,7 @@ const OVAL = makeTrack({
   name: 'Kolay — Retro Oval',
   theme: 'grass',
   panelY: 0.5,
+  listRows: 6,
   points: ovalPoints(),
   halfWidth: 85,
   shoulder: 40,
@@ -94,7 +95,14 @@ const MONACO = makeTrack({
   id: 'monaco',
   name: 'Orta — Monaco Virajları',
   theme: 'city',
-  panelY: 0.62,
+  panelY: 0.6,
+  listRows: 3, // dar iç alan: sıralama yana doğru dizilir
+  // Süslemeler yolun dışında durur (testle doğrulanır). stands/banner: [x, y, en, boy]; flags: direk dibi.
+  scenery: {
+    stands: [[520, 14, 210, 96], [962, 240, 92, 190], [300, 420, 96, 70]],
+    flags: [[482, 66], [750, 66], [1014, 300]],
+    banner: [560, 488, 160, 22],
+  },
   points: roundedPolygon(
     [[1170, 620], [1170, 105], [920, 105], [760, 270], [520, 270], [360, 105], [110, 105],
       [110, 250], [210, 360], [110, 470], [110, 620]],
@@ -109,14 +117,17 @@ const ICE = makeTrack({
   id: 'ice',
   name: 'Zor — Buzlu Pist',
   theme: 'ice',
-  panelY: 0.56,
+  panelY: 0.59,
+  listRows: 3,
   points: roundedPolygon(
     [[1135, 575], [1135, 145], [860, 145], [640, 235], [420, 145], [145, 145], [145, 575]],
     150, [640, 575],
   ),
   halfWidth: 85,
   shoulder: 40,
-  grip: 2.4,
+  grip: 1,         // yanal tutuş (asfalt 9)
+  drag: 0.45,      // gazsız yavaşlama (asfalt 1.4)
+  traction: 0.65,  // motorun buza aktardığı güç
 });
 
 const TRACKS = { oval: OVAL, monaco: MONACO, ice: ICE };

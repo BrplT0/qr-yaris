@@ -45,6 +45,7 @@ function releaseAll() {
 for (const button of buttons) {
   button.addEventListener('pointerdown', (e) => {
     e.preventDefault();
+    if (window.matchMedia('(orientation: portrait)').matches) return;
     try { button.setPointerCapture(e.pointerId); } catch { /* işaretçi çoktan kalkmış */ }
     pointers.get(button).add(e.pointerId);
     update(button);
@@ -71,7 +72,7 @@ socket.on('connect', () => {
 });
 
 const $ = (id) => document.getElementById(id);
-const header = $('name');
+const header = $('top');
 const menu = $('menu');
 const nameInput = $('nameInput');
 let you = null;
@@ -91,14 +92,14 @@ function render() {
 
   if (you && you.color) {
     header.style.background = you.color;
-    header.textContent = (you.moderator ? '👑 ' : '') + you.name;
+    $('name').textContent = (you.moderator ? '👑 ' : '') + you.name;
   }
   pad.hidden = !driving;
   $('gas').hidden = room.autoGas;
   $('reset').hidden = !(driving && (lobby || room.phase === 'racing'));
   const current = room.tracks.find((t) => t.id === room.track);
   $('track').hidden = !(moderator && lobby);
-  $('track').textContent = current ? `Pist: ${current.name} ▸` : 'Pist';
+  $('track').textContent = current ? `Pist: ${current.name.split('— ')[1]} ▸` : 'Pist';
   menu.hidden = !(role && role !== 'replaced' && (lobby || (over && moderator)));
   nameInput.hidden = !lobby;
   if (you && document.activeElement !== nameInput) nameInput.value = you.name || '';
@@ -145,8 +146,26 @@ tap('swap', () => {
   try { localStorage.setItem('swap', swapped ? '1' : '0'); } catch { /* gizli mod */ }
 });
 
+// Dikey tutuşta girdiler sıfırlanır.
+const portrait = window.matchMedia('(orientation: portrait)');
+portrait.addEventListener('change', releaseAll);
+
+// Android: ilk dokunuşta tam ekran ve yatay kilit (iPhone desteklemez).
+let askedFullscreen = false;
+document.addEventListener('pointerup', (e) => {
+  if (askedFullscreen || e.pointerType === 'mouse' || e.target.id === 'nameInput') return;
+  askedFullscreen = true;
+  const root = document.documentElement;
+  if (!root.requestFullscreen) return;
+  root.requestFullscreen()
+    .then(() => screen.orientation?.lock?.('landscape'))
+    .catch(() => { /* desteklenmiyorsa uyarı ekranı yeter */ });
+});
+
 socket.on('hud', (hud) => {
   $('nitro').style.setProperty('--fill', `${Math.round(hud.nitro * 100)}%`);
+  $('nitro').classList.toggle('empty', hud.nitro === 0 && !hud.boost);
+  $('nitro').classList.toggle('boost', hud.boost);
   if (hud.wrong !== wrong) {
     wrong = hud.wrong;
     if (wrong && navigator.vibrate) navigator.vibrate(80);

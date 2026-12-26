@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const { CAR, createCar, collideCars } = require('../game/physics');
 const { OVAL, project } = require('../game/tracks');
 const { gridSlot } = require('../game/race');
-const { PALETTE, pickColor } = require('../game/colors');
+const { PRIMARY, pickColor, distance } = require('../game/colors');
 
 test('çarpışan arabalar ayrılır, seker ve yavaşlar', () => {
   const a = { ...createCar(100, 100, 0), vx: 200 };
@@ -26,12 +26,15 @@ test('16 araçlık grid asfaltta ve üst üste binmeden', () => {
   }
 });
 
-test('renkler benzersiz; 16 üstünde yeni renk üretilir', () => {
-  const used = new Set();
+test('ilk 8 oyuncu ana renkleri alır; sonrakiler belirgin farklı ve benzersiz', () => {
+  const used = [];
   for (let i = 0; i < 40; i++) {
-    const color = pickColor(used);
-    assert.ok(!used.has(color));
-    assert.strictEqual(i < PALETTE.length, PALETTE.includes(color));
-    used.add(color);
+    const color = pickColor(new Set(used));
+    assert.ok(!used.includes(color));
+    used.push(color);
   }
+  assert.deepStrictEqual(used.slice(0, 8).sort(), [...PRIMARY].sort());
+  const closest = (list) => Math.min(...list.flatMap((a, i) => list.slice(i + 1).map((b) => distance(a, b))));
+  assert.ok(closest(used.slice(0, 8)) > 0.15, `ana renkler: ${closest(used.slice(0, 8))}`);
+  assert.ok(closest(used.slice(0, 16)) > 0.1, `ilk 16: ${closest(used.slice(0, 16))}`);
 });

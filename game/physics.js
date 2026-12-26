@@ -21,10 +21,10 @@ const CAR = {
   slowTime: 0.4,    // s
   slowFactor: 0.6,
   driftSpeed: 70,   // bu yanal hızın üstünde iz bırakılır
-  boostSpeed: 1.35, // nitroda en yüksek hız çarpanı
+  boostSpeed: 1.4,  // nitroda en yüksek hız çarpanı
   boostAccel: 1.8,
   nitroFill: 0.45,  // drift saniyesi başına dolan depo
-  nitroUse: 0.65,   // saniyede harcanan depo
+  nitroUse: 0.5,    // saniyede harcanan depo
 };
 
 const MAX_DT = 0.05;
@@ -51,11 +51,11 @@ function stepCar(car, input, dt, track = null) {
   const offRoad = track !== null && project(track, x, y).dist > track.halfWidth;
   const slow = car.slow || 0;
   const limit = CAR.maxSpeed * (offRoad ? CAR.offRoad : 1) * (slow > 0 ? CAR.slowFactor : 1) * (input.boost ? CAR.boostSpeed : 1);
-  const accel = CAR.accel * (input.boost ? CAR.boostAccel : 1);
+  const accel = CAR.accel * (track?.traction ?? 1) * (input.boost ? CAR.boostAccel : 1);
   const gas = input.gas || input.boost;
   const slowLeft = Math.max(0, slow - t);
   if (gas && forward < limit) forward = Math.min(limit, forward + accel * t);
-  else if (!gas) forward *= Math.exp(-CAR.drag * t);
+  else if (!gas) forward *= Math.exp(-(track?.drag ?? CAR.drag) * t);
   if (forward > limit) forward = Math.max(limit, forward - CAR.offRoadBrake * t);
   side *= Math.exp(-(track ? track.grip : CAR.grip) * t);
 
@@ -135,4 +135,13 @@ function collideCars(cars) {
 
 const isDrifting = (car) => Math.abs(car.vy * Math.cos(car.angle) - car.vx * Math.sin(car.angle)) > CAR.driftSpeed;
 
-module.exports = { WORLD, CAR, MAX_DT, createCar, stepCar, collideCars, isDrifting };
+// Bir oyuncunun bir adımlık sürüşü: otomatik gaz, nitro harcama ve driftle doldurma.
+function driveCar(car, { input, nitro, autoGas }, dt, track) {
+  const boost = input.nitro === true && nitro > 0;
+  const next = stepCar(car, { ...input, gas: input.gas || autoGas, boost }, dt, track);
+  if (boost) nitro = Math.max(0, nitro - CAR.nitroUse * dt);
+  else if (isDrifting(next)) nitro = Math.min(1, nitro + CAR.nitroFill * dt);
+  return { car: next, nitro, boost };
+}
+
+module.exports = { driveCar, WORLD, CAR, MAX_DT, createCar, stepCar, collideCars, isDrifting };

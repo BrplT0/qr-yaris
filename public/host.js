@@ -58,6 +58,12 @@ function chip(tag, color, text) {
   return element;
 }
 
+// En çok 4 sütun; dar pistlerde satır sayısı az tutulur.
+function listRows(count) {
+  const limit = currentTrack?.listRows ?? 6;
+  return Math.max(1, Math.min(count, Math.max(limit, Math.ceil(count / 4))));
+}
+
 function showRoom({ race, players, settings }) {
   phase = race.phase;
   const lobby = phase === 'lobby';
@@ -97,8 +103,8 @@ function showRoom({ race, players, settings }) {
     card.style.borderColor = p.color;
     return card;
   }));
-  $('list').style.gridTemplateRows = `repeat(${Math.max(1, Math.min(6, rows.length))}, auto)`;
-  $('list').style.fontSize = rows.length > 12 ? '1.6vmin' : '';
+  $('list').style.gridTemplateRows = `repeat(${listRows(rows.length)}, auto)`;
+  $('list').style.fontSize = rows.length > 8 ? '1.6vmin' : '';
   $('list').replaceChildren(...rows.map((r) => chip('div', r.color, r.text)));
 }
 
@@ -134,6 +140,8 @@ function playSounds({ race, cars, sparks: hits }) {
 }
 
 socket.on('track', (track) => {
+  currentTrack = track;
+  spray = [];
   trackName = track.name;
   ground = makeGround(track);
   mg.clearRect(0, 0, marks.width, marks.height);
@@ -166,6 +174,8 @@ function interpolatedCars(now) {
 
 let ground = makeGround(null);
 let trackName = '';
+let currentTrack = null;
+let spray = []; // buzda tekerlekten savrulan kar
 const sprites = new Map();
 const rings = new Map();
 const cached = (map, make, color) => {
@@ -184,8 +194,9 @@ let fadedAt = 0;
 
 function drawMarks(cars, now) {
   const next = new Map();
-  mg.strokeStyle = 'rgba(0,0,0,.45)';
-  mg.lineWidth = 5;
+  const ice = currentTrack?.theme === 'ice';
+  mg.strokeStyle = ice ? 'rgba(20,100,170,.6)' : 'rgba(0,0,0,.45)';
+  mg.lineWidth = ice ? 7 : 5;
   for (const car of cars) {
     if (!car.drift) continue;
     const fx = Math.cos(car.angle);
@@ -200,7 +211,7 @@ function drawMarks(cars, now) {
     next.set(car.id, rear);
   }
   wheels = next;
-  if (now - fadedAt > 500) {
+  if (now - fadedAt > (ice ? 900 : 500)) {
     fadedAt = now;
     mg.globalCompositeOperation = 'destination-out';
     mg.fillStyle = 'rgba(0,0,0,.08)';
@@ -210,13 +221,49 @@ function drawMarks(cars, now) {
   ctx.drawImage(marks, 0, 0);
 }
 
+function drawSpray(cars, now, dt) {
+  if (currentTrack?.theme !== 'ice') return;
+  for (const car of cars) {
+    if (spray.length > 400 || (!car.drift && car.speed < 200)) continue;
+    for (let i = car.drift ? 3 : 1; i > 0; i--) {
+      const back = car.angle + Math.PI + (Math.random() - 0.5) * 1.6;
+      const v = 40 + Math.random() * 110;
+      spray.push({
+        x: car.x + Math.cos(car.angle + Math.PI) * 22 + (Math.random() - 0.5) * 18,
+        y: car.y + Math.sin(car.angle + Math.PI) * 22 + (Math.random() - 0.5) * 18,
+        vx: Math.cos(back) * v, vy: Math.sin(back) * v, born: now,
+      });
+    }
+  }
+  spray = spray.filter((p) => now - p.born < 450);
+  for (const p of spray) {
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    const size = 7 - Math.floor((now - p.born) / 100);
+    ctx.fillStyle = '#6fa8cf';
+    ctx.fillRect(p.x - size / 2 + 1, p.y - size / 2 + 1, size, size);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(p.x - size / 2, p.y - size / 2, size, size);
+  }
+}
+
 function drawCar(car) {
   ctx.save();
   ctx.globalAlpha = car.ghost ? 0.35 : 1;
   ctx.translate(car.x, car.y);
+  // Açık zeminde beyaz ve sarı araba da seçilsin.
+  if (currentTrack?.theme === 'ice') {
+    ctx.fillStyle = 'rgba(10,40,70,.45)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 33, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.drawImage(cached(rings, makeRing, car.color), -40, -40);
   ctx.rotate(car.angle + Math.PI / 2);
-  if (car.boost) drawFlame(ctx);
+  if (car.boost) {
+    drawSpeedLines(ctx);
+    drawFlame(ctx);
+  }
   ctx.drawImage(sprite(car.color), -16, -24, 32, 48);
   ctx.restore();
 }
@@ -236,6 +283,9 @@ function draw(now) {
 
   const cars = interpolatedCars(now);
   drawMarks(cars, now);
+  if (currentTrack?.theme === 'ice') drawGlints(ctx, currentTrack, now);
+  if (currentTrack?.scenery) drawScenery(ctx, currentTrack.scenery, now);
+  drawSpray(cars, now, dt);
   cars.forEach(drawCar);
   for (const car of cars) {
     drawTag(ctx, car.name, car.color, car.x, car.y - 38);

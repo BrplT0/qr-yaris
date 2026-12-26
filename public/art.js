@@ -55,13 +55,123 @@ function makeRing(color) {
 
 // Nitro alevi: arabanın arkasında titreşen pikseller.
 function drawFlame(ctx) {
-  const length = 14 + Math.random() * 12;
-  ctx.fillStyle = '#ff7a00';
-  ctx.fillRect(-8, 22, 16, length);
-  ctx.fillStyle = '#ffd400';
-  ctx.fillRect(-5, 22, 10, length * 0.65);
+  const length = 30 + Math.random() * 22;
+  const flame = (color, width, size) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(-width / 2, 20, width, size * 0.6);
+    ctx.fillRect(-width / 4, 20 + size * 0.6, width / 2, size * 0.4);
+  };
+  flame('#e62200', 26, length);
+  flame('#ff8c00', 18, length * 0.8);
+  flame('#ffe000', 12, length * 0.55);
+  flame('#fff', 6, length * 0.3);
+}
+
+// Nitroda arabanın yanlarından akan hız çizgileri (araba koordinatında).
+function drawSpeedLines(ctx) {
+  for (const x of [-30, -21, 19, 28]) {
+    const y = -10 + Math.random() * 30;
+    ctx.fillStyle = 'rgba(0,0,0,.45)';
+    ctx.fillRect(x + 1, y + 1, 3, 30 + Math.random() * 30);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(x, y, 2, 30 + Math.random() * 30);
+  }
+}
+
+// Zıplayan ve el sallayan piksel seyirciler, bayraklar ve start pankartı.
+function drawScenery(ctx, scenery, now) {
+  const rect = (color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w, h); };
+  const shirts = ['#ff1f1f', '#ffe000', '#14b83c', '#ff74c8', '#ffffff', '#ff8000', '#00d5ff'];
+
+  for (const [x, y, w, h] of scenery.stands) {
+    rect('#111', x - 3, y - 3, w + 6, h + 6);
+    rect('#77706a', x, y, w, h);
+    const rows = Math.floor(h / 22);
+    for (let row = 0; row < rows; row++) {
+      rect(row % 2 ? '#59534e' : '#66605a', x, y + row * 22 + 12, w, 10);
+      for (let col = 0; col < Math.floor((w - 4) / 13); col++) {
+        const n = row * 31 + col * 7;
+        const jump = Math.sin(now / 160 + n) > 0.55 ? -3 : 0;
+        const px = x + 4 + col * 13;
+        const py = y + row * 22 + 6 + jump;
+        rect(shirts[n % shirts.length], px, py + 5, 8, 8);
+        rect(n % 3 ? '#f1c27d' : '#c68642', px + 1, py - 1, 6, 6);
+        if (n % 4 === 0) {
+          const wave = Math.sin(now / 120 + n) > 0 ? 3 : 0;
+          rect('#f1c27d', px + 8 + wave, py - 2, 2, 8);
+        }
+      }
+    }
+  }
+
+  const colors = ['#ff1f1f', '#ffffff', '#14b83c'];
+  scenery.flags.forEach(([x, y], i) => {
+    rect('#ddd', x - 2, y - 50, 3, 50);
+    for (let col = 0; col < 8; col++) {
+      const wave = Math.round(Math.sin(now / 140 - col * 0.8 + i) * 3 * (col / 7));
+      rect(colors[i % colors.length], x + 1 + col * 4, y - 50 + wave, 4, 20);
+      rect('rgba(0,0,0,.25)', x + 1 + col * 4, y - 40 + wave, 4, 3);
+    }
+  });
+
+  const [x, y, w, h] = scenery.banner;
+  rect('#ddd', x + 4, y + h, 4, 8);
+  rect('#ddd', x + w - 8, y + h, 4, 8);
+  rect('#111', x - 2, y - 2, w + 4, h + 4);
+  rect('#d40000', x, y, w, h);
   ctx.fillStyle = '#fff';
-  ctx.fillRect(-2, 22, 4, length * 0.35);
+  ctx.font = 'bold 18px "Courier New", monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('MONACO GP', x + w / 2, y + h / 2 + 1);
+}
+
+// Buz üstünde yanıp sönen parıltılar.
+function drawGlints(ctx, track, now) {
+  ctx.fillStyle = '#fff';
+  for (let i = 0; i < track.points.length; i += 3) {
+    const phase = Math.sin(now / 300 + i * 1.7);
+    if (phase < 0.8) continue;
+    const [x, y] = track.points[i];
+    const px = x + Math.sin(i * 12.9) * track.halfWidth * 0.7;
+    const py = y + Math.cos(i * 4.7) * track.halfWidth * 0.7;
+    const size = (phase - 0.8) * 40;
+    ctx.fillRect(px - size, py - 1, size * 2, 2);
+    ctx.fillRect(px - 1, py - size, 2, size * 2);
+  }
+}
+
+// Buz yüzeyi: parlama şeritleri ve çatlaklar, yalnız yolun içine.
+function paintIce(g, path, road) {
+  const [layer, l] = offscreen(1280, 720);
+  for (let i = 0; i < 150; i++) {
+    const x = Math.random() * 1280;
+    const y = Math.random() * 720;
+    l.fillStyle = 'rgba(255,255,255,.55)';
+    for (let s = 0; s < 8; s++) l.fillRect(x + s * 4, y - s * 4, 8, 4);
+  }
+  l.strokeStyle = '#4f8fbd';
+  l.lineWidth = 2;
+  for (let i = 0; i < 110; i++) {
+    let x = Math.random() * 1280;
+    let y = Math.random() * 720;
+    let angle = Math.random() * Math.PI * 2;
+    l.beginPath();
+    l.moveTo(x, y);
+    for (let s = 0; s < 4; s++) {
+      angle += (Math.random() - 0.5) * 1.8;
+      x += Math.cos(angle) * 14;
+      y += Math.sin(angle) * 14;
+      l.lineTo(x, y);
+    }
+    l.stroke();
+  }
+  // Yol dışında kalan kısımlar kırpılır.
+  l.globalCompositeOperation = 'destination-in';
+  l.lineJoin = 'round';
+  l.lineWidth = road - 14;
+  l.stroke(path);
+  g.drawImage(layer, 0, 0);
 }
 
 function textColorOn(color) {
@@ -94,8 +204,8 @@ const THEMES = {
     road: '#303036', grain: ['#3d3d45', '#27272c'],
   },
   ice: {
-    ground: '#e8f1f8', specks: ['#ffffff', '#d3e2ee', '#c4d6e6'], shoulder: '#f8fcff', wall: '#5b7a94',
-    road: '#8fb8d4', grain: ['#a9cde6', '#7ea9c8'],
+    ground: '#f4f9fd', specks: ['#ffffff', '#dbe9f4', '#c9dded'], shoulder: '#ffffff', wall: '#6f93b0',
+    road: '#b5e2fa', grain: ['#c9ecfd', '#a3d6f3'],
   },
 };
 
@@ -113,6 +223,20 @@ function makeGround(track) {
   g.fillRect(0, 0, ground.width, ground.height);
   speckle(theme.specks, 4000);
   if (!track) return ground;
+
+  // Buzlu pistte çevrede kar yığınları (pist üstüne çizileceği için yolu kapatmaz).
+  if (track.theme === 'ice') {
+    for (let i = 0; i < 260; i++) {
+      const x = Math.floor(Math.random() * 320) * 4;
+      const y = Math.floor(Math.random() * 180) * 4;
+      const w = 16 + Math.floor(Math.random() * 7) * 4;
+      g.fillStyle = '#bcd3e8';
+      g.fillRect(x, y + 4, w, 8);
+      g.fillStyle = '#fff';
+      g.fillRect(x + 4, y - 4, w - 8, 8);
+      g.fillRect(x, y, w, 8);
+    }
+  }
 
   const path = new Path2D();
   track.points.forEach(([x, y], i) => (i ? path.lineTo(x, y) : path.moveTo(x, y)));
@@ -146,6 +270,7 @@ function makeGround(track) {
   gg.globalCompositeOperation = 'source-in';
   gg.drawImage(dots, 0, 0);
   g.drawImage(grain, 0, 0);
+  if (track.theme === 'ice') paintIce(g, path, road);
 
   // Damalı start çizgisi.
   const [[ax, ay], [bx, by]] = track.points;

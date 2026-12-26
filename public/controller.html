@@ -8,39 +8,50 @@
     * { box-sizing: border-box; touch-action: none; user-select: none; -webkit-user-select: none;
       -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; height: 100%; overflow: hidden; background: #111; color: #fff; font-family: "Courier New", monospace; }
-    body { position: fixed; inset: 0; display: flex; flex-direction: column;
+    body { position: fixed; left: 0; right: 0; top: 0; height: 100vh; height: 100dvh; display: flex; flex-direction: column;
       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-    header { background: #ff2e2e; padding: 10px; text-align: center; font-size: 22px; font-weight: bold;
-      text-shadow: 0 0 4px #000, 0 0 4px #000; }
     button { border: 4px solid #fff; border-radius: 16px; background: #2b2e36; color: #fff;
       font: bold 26px "Courier New", monospace; padding: 0; }
-    #bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
-    #status { flex: 1; text-align: center; font-weight: bold; }
-    #status.wrong { background: #e00000; padding: 6px; border-radius: 8px; font-size: 22px; }
-    #bar button { height: 40px; min-width: 52px; padding: 0 10px; border-width: 2px; border-radius: 10px; font-size: 16px; }
-    #menu { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 10px; }
-    #menu button, #menu input { flex: 1 1 130px; height: 46px; border: 3px solid #fff; border-radius: 10px; font: bold 16px "Courier New", monospace; }
-    #nameInput { min-width: 0; padding: 0 10px; background: #fff; color: #000; touch-action: manipulation;
-      user-select: text; -webkit-user-select: text; }
+    header { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 4px 10px; background: #ff1f1f;
+      font-weight: bold; text-shadow: 0 0 4px #000, 0 0 4px #000; }
+    #name { font-size: 20px; white-space: nowrap; }
+    #status { flex: 1; min-width: 0; text-align: center; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #status.wrong { background: #e00000; border: 2px solid #fff; border-radius: 8px; font-size: 20px; }
+    header button { flex: none; height: 36px; min-width: 48px; padding: 0 10px; border-width: 2px; border-radius: 10px; font-size: 15px; }
+    #menu { flex: none; display: flex; gap: 6px; padding: 6px 10px 0; }
+    #menu button, #menu input { flex: 1 1 0; min-width: 0; height: 44px; border: 3px solid #fff; border-radius: 10px;
+      font: bold 13px "Courier New", monospace; overflow: hidden; }
+    #nameInput { padding: 0 8px; background: #fff; color: #000; touch-action: manipulation; user-select: text; -webkit-user-select: text; }
     #menu button.on { background: #146b2e; }
     #menu #start { background: #ffd400; color: #000; }
-    #pad { flex: 1; display: flex; gap: 24px; padding: 10px; min-height: 0; }
+    /* Büyük, kareye yakın tuşlar alt köşelerde. */
+    #pad { --b: min(21vw, 190px); flex: 1; display: flex; justify-content: space-between; align-items: flex-end;
+      gap: 12px; padding: 8px 10px; min-height: 0; }
     #pad.swap { flex-direction: row-reverse; }
-    .group { flex: 1; display: flex; gap: 12px; min-width: 0; }
-    .group button { flex: 1; min-width: 0; }
-    #gas { flex: 1.5; background: #146b2e; }
-    #nitro { font-size: 20px; background: linear-gradient(to top, #ff7a00 var(--fill, 0%), #2b2e36 var(--fill, 0%)); }
-    #pad button.down { background: #ffd400; color: #000; }
+    .group { display: flex; gap: 10px; height: 100%; align-items: flex-end; }
+    .group button { width: var(--b); height: var(--b); max-height: 100%; }
+    #gas { background: #146b2e; }
+    #nitro { font-size: 22px; background: linear-gradient(to top, #ff7a00 var(--fill, 0%), #2b2e36 var(--fill, 0%)); }
+    #nitro.empty { opacity: .35; border-color: #777; }
+    #nitro.boost { border-color: #ffe000; animation: glow .25s infinite alternate; }
+    @keyframes glow { from { box-shadow: 0 0 8px 2px #ff7a00; } to { box-shadow: 0 0 26px 10px #ffe000; } }
+    #pad button.down:not(#nitro) { background: #ffd400; color: #000; }
+    #nitro.down { border-color: #ffd400; }
+    #rotate { display: none; position: fixed; inset: 0; z-index: 10; background: #111; flex-direction: column;
+      align-items: center; justify-content: center; text-align: center; font-size: 28px; font-weight: bold; padding: 20px; }
+    #rotate span { font-size: 80px; }
+    @media (orientation: portrait) { #rotate { display: flex; } }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
-  <header id="name">P1</header>
-  <div id="bar">
-    <button id="swap">⇄ Düzeni Değiştir</button>
+  <div id="rotate"><span>⟳</span>Telefonu yan çevir</div>
+  <header id="top">
+    <div id="name">P1</div>
     <div id="status">Bağlanıyor…</div>
+    <button id="swap">⇄ Düzen</button>
     <button id="reset" hidden>↺</button>
-  </div>
+  </header>
   <div id="menu" hidden>
     <input id="nameInput" maxlength="10" placeholder="Takma ad" autocomplete="off" enterkeyhint="done">
     <button id="track" hidden></button>
@@ -51,8 +62,8 @@
   </div>
   <div id="pad" hidden>
     <div class="group">
-      <button id="nitro" data-key="nitro">NITRO</button>
       <button id="gas" data-key="gas">GAZ</button>
+      <button id="nitro" data-key="nitro" class="empty">NITRO</button>
     </div>
     <div class="group">
       <button data-key="left">◀<br>SOL</button>
