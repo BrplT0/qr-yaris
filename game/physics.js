@@ -21,6 +21,10 @@ const CAR = {
   slowTime: 0.4,    // s
   slowFactor: 0.6,
   driftSpeed: 70,   // bu yanal hızın üstünde iz bırakılır
+  boostSpeed: 1.35, // nitroda en yüksek hız çarpanı
+  boostAccel: 1.8,
+  nitroFill: 0.45,  // drift saniyesi başına dolan depo
+  nitroUse: 0.65,   // saniyede harcanan depo
 };
 
 const MAX_DT = 0.05;
@@ -46,12 +50,22 @@ function stepCar(car, input, dt, track = null) {
 
   const offRoad = track !== null && project(track, x, y).dist > track.halfWidth;
   const slow = car.slow || 0;
-  const limit = CAR.maxSpeed * (offRoad ? CAR.offRoad : 1) * (slow > 0 ? CAR.slowFactor : 1);
+  const limit = CAR.maxSpeed * (offRoad ? CAR.offRoad : 1) * (slow > 0 ? CAR.slowFactor : 1) * (input.boost ? CAR.boostSpeed : 1);
+  const accel = CAR.accel * (input.boost ? CAR.boostAccel : 1);
+  const gas = input.gas || input.boost;
   const slowLeft = Math.max(0, slow - t);
-  if (input.gas && forward < limit) forward = Math.min(limit, forward + CAR.accel * t);
-  else if (!input.gas) forward *= Math.exp(-CAR.drag * t);
+  if (gas && forward < limit) forward = Math.min(limit, forward + accel * t);
+  else if (!gas) forward *= Math.exp(-CAR.drag * t);
   if (forward > limit) forward = Math.max(limit, forward - CAR.offRoadBrake * t);
   side *= Math.exp(-(track ? track.grip : CAR.grip) * t);
+
+  // Kayarken toplam hız sınırı aşmasın (buzda belirgin).
+  const total = Math.hypot(forward, side);
+  if (total > limit * 1.1) {
+    const scale = Math.max(limit * 1.1, total - CAR.offRoadBrake * t) / total;
+    forward *= scale;
+    side *= scale;
+  }
 
   vx = forward * fx - side * fy;
   vy = forward * fy + side * fx;

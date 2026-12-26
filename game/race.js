@@ -7,6 +7,8 @@ const COUNTDOWN_MS = 3000;
 const FINISH_WINDOW_MS = 20000;
 const GATES = [0.2, 0.4, 0.6, 0.8]; // görünmez checkpoint'ler (pist uzunluğunun oranı)
 const MAX_JUMP = 100; // bir adımda bundan uzun ilerleme kestirmedir
+const WRONG_WAY_MS = 1500;
+const WRONG_WAY_SPEED = 30;
 
 // 2'şerli kademeli grid: index 0 en öndedir.
 function gridSlot(track, index) {
@@ -22,18 +24,21 @@ function createLobby() {
 function createRace(track, cars, { countdownMs = COUNTDOWN_MS, laps = LAPS } = {}) {
   const race = { ...createLobby(), phase: 'countdown', countdown: countdownMs, laps };
   for (const [id, car] of cars) {
-    race.racers.set(id, { s: project(track, car.x, car.y).s, gate: 0, laps: 0, finishTime: null });
+    race.racers.set(id, { s: project(track, car.x, car.y).s, gate: 0, laps: 0, finishTime: null, wrong: 0 });
   }
   return race;
 }
 
 // Arabanın yeni konumuna göre checkpoint ve tur sayar.
-function updateRacer(track, race, id, car) {
+function updateRacer(track, race, id, car, dtMs = 0) {
   const racer = race.racers.get(id);
   if (!racer || race.phase !== 'racing' || racer.finishTime !== null) return;
 
   const L = track.length;
-  const s = project(track, car.x, car.y).s;
+  const near = project(track, car.x, car.y);
+  const s = near.s;
+  const along = car.vx * near.tx + car.vy * near.ty;
+  racer.wrong = along < -WRONG_WAY_SPEED ? racer.wrong + dtMs : 0;
   let delta = s - racer.s;
   if (delta > L / 2) delta -= L;
   if (delta < -L / 2) delta += L;
@@ -56,6 +61,20 @@ function updateRacer(track, race, id, car) {
     racer.finishTime = race.time;
     if (race.firstFinish === null) race.firstFinish = race.time;
   }
+}
+
+const isWrongWay = (racer) => racer.wrong >= WRONG_WAY_MS;
+
+// Son geçilen checkpoint'e (hiç yoksa start'a) döndürür.
+function resetRacer(track, race, id) {
+  const racer = race.racers.get(id);
+  if (!racer) return null;
+  let s = -50;
+  if (racer.gate > 0) s = GATES[racer.gate - 1] * track.length;
+  else if (racer.laps > 0) s = 5;
+  racer.s = (s + track.length) % track.length;
+  racer.wrong = 0;
+  return pointAt(track, racer.s);
 }
 
 // Geri sayımı ve yarış saatini ilerletir.
@@ -86,4 +105,4 @@ function standings(track, race) {
     });
 }
 
-module.exports = { LAPS, FINISH_WINDOW_MS, gridSlot, createLobby, createRace, updateRacer, tickRace, standings };
+module.exports = { LAPS, FINISH_WINDOW_MS, WRONG_WAY_MS, isWrongWay, resetRacer, gridSlot, createLobby, createRace, updateRacer, tickRace, standings };

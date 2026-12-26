@@ -53,6 +53,17 @@ function makeRing(color) {
   return ring;
 }
 
+// Nitro alevi: arabanın arkasında titreşen pikseller.
+function drawFlame(ctx) {
+  const length = 14 + Math.random() * 12;
+  ctx.fillStyle = '#ff7a00';
+  ctx.fillRect(-8, 22, 16, length);
+  ctx.fillStyle = '#ffd400';
+  ctx.fillRect(-5, 22, 10, length * 0.65);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(-2, 22, 4, length * 0.35);
+}
+
 function textColorOn(color) {
   if (!color.startsWith('#')) return '#000';
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
@@ -73,18 +84,34 @@ function drawTag(ctx, text, color, x, y, size = 16) {
   ctx.fillText(text, x, y);
 }
 
+const THEMES = {
+  grass: {
+    ground: '#1f5c2e', specks: ['#266b37', '#1a5027', '#2f7a3f'], shoulder: '#3f9b4f', wall: '#d8d8d8',
+    road: '#2b2d33', grain: ['#383b43', '#222429'],
+  },
+  city: {
+    ground: '#1d4e78', specks: ['#245d8e', '#174062', '#3a78a8'], shoulder: '#8d8272', wall: '#e8e0cc',
+    road: '#303036', grain: ['#3d3d45', '#27272c'],
+  },
+  ice: {
+    ground: '#e8f1f8', specks: ['#ffffff', '#d3e2ee', '#c4d6e6'], shoulder: '#f8fcff', wall: '#5b7a94',
+    road: '#8fb8d4', grain: ['#a9cde6', '#7ea9c8'],
+  },
+};
+
 // Benekli zemin ve pist, pist verisi gelince bir kez çizilir.
 function makeGround(track) {
   const [ground, g] = offscreen(1280, 720);
+  const theme = THEMES[track ? track.theme : 'grass'];
   const speckle = (colors, count) => {
     for (let i = 0; i < count; i++) {
       g.fillStyle = colors[i % colors.length];
       g.fillRect(Math.floor(Math.random() * 320) * 4, Math.floor(Math.random() * 180) * 4, 4, 4);
     }
   };
-  g.fillStyle = '#1f5c2e';
+  g.fillStyle = theme.ground;
   g.fillRect(0, 0, ground.width, ground.height);
-  speckle(['#266b37', '#1a5027', '#2f7a3f'], 4000);
+  speckle(theme.specks, 4000);
   if (!track) return ground;
 
   const path = new Path2D();
@@ -100,16 +127,16 @@ function makeGround(track) {
   const outer = road + track.shoulder * 2;
   g.lineJoin = 'round';
   stroke('#111', outer + 18);
-  stroke('#d8d8d8', outer + 10);        // duvar
-  stroke('#3f9b4f', outer);             // çim şeridi
+  stroke(theme.wall, outer + 10);        // duvar
+  stroke(theme.shoulder, outer);         // çim/kar şeridi
   stroke('#eee', road + 14);            // kerb
   stroke('#d33', road + 14, [18, 18]);
-  stroke('#2b2d33', road);              // asfalt
+  stroke(theme.road, road);              // asfalt
 
   // Asfalt beneği yalnız yolun üstüne: yol maskesine source-in ile benek katmanı.
   const [dots, dg] = offscreen(1280, 720);
   for (let i = 0; i < 9000; i++) {
-    dg.fillStyle = i % 2 ? '#383b43' : '#222429';
+    dg.fillStyle = theme.grain[i % 2];
     dg.fillRect(Math.floor(Math.random() * 320) * 4, Math.floor(Math.random() * 180) * 4, 4, 4);
   }
   const [grain, gg] = offscreen(1280, 720);

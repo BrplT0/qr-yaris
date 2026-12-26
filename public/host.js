@@ -136,6 +136,12 @@ function playSounds({ race, cars, sparks: hits }) {
 socket.on('track', (track) => {
   trackName = track.name;
   ground = makeGround(track);
+  mg.clearRect(0, 0, marks.width, marks.height);
+  shown = '';
+  // Lobi ve sıralama paneli pistin boş kalan yerine oturur.
+  const panel = $('center').style;
+  panel.top = `${(track.panelY - 0.13) * 100}%`;
+  panel.bottom = `${(0.87 - track.panelY) * 100}%`;
 });
 
 function interpolatedCars(now) {
@@ -210,6 +216,7 @@ function drawCar(car) {
   ctx.translate(car.x, car.y);
   ctx.drawImage(cached(rings, makeRing, car.color), -40, -40);
   ctx.rotate(car.angle + Math.PI / 2);
+  if (car.boost) drawFlame(ctx);
   ctx.drawImage(sprite(car.color), -16, -24, 32, 48);
   ctx.restore();
 }
@@ -230,7 +237,10 @@ function draw(now) {
   const cars = interpolatedCars(now);
   drawMarks(cars, now);
   cars.forEach(drawCar);
-  for (const car of cars) drawTag(ctx, car.name, car.color, car.x, car.y - 38);
+  for (const car of cars) {
+    drawTag(ctx, car.name, car.color, car.x, car.y - 38);
+    if (car.wrong) drawTag(ctx, '↩ TERS YÖN', '#e00000', car.x, car.y + 40, 18);
+  }
 
   sparks = sparks.filter((s) => now - s.born < 300);
   for (const s of sparks) {

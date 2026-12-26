@@ -147,7 +147,7 @@ test('yalnız moderatör komut verir; moderatör ayrılınca sıradakine geçer'
   assert.strictEqual(screen.state.settings.chaos, true);
   first.socket.emit('settings', { chaos: false, autoGas: 'evet' });
   await sleep(100);
-  assert.deepStrictEqual(screen.state.settings, { chaos: false, autoGas: false });
+  assert.deepStrictEqual(screen.state.settings, { chaos: false, autoGas: false, track: 'oval' });
   first.socket.close();
   await sleep(250);
   assert.strictEqual(second.socket.you.moderator, true);
@@ -187,6 +187,38 @@ test('takma ad en çok 10 karakter ve yeniden bağlanınca renk korunur', async 
   const again = await join('a');
   assert.strictEqual(again.socket.you.color, color);
   assert.strictEqual(screen.state.players.length, 1);
+});
+
+test('moderatör pist seçer; geçersiz pist reddedilir', async (t) => {
+  const { join, host } = await setup(t);
+  const screen = await host();
+  screen.on('track', (track) => { screen.track = track; });
+  const phone = await join('a');
+  await sleep(100);
+  const before = screen.car.y;
+  phone.socket.emit('settings', { track: 'constructor' });
+  phone.socket.emit('settings', { track: 'monaco' });
+  await sleep(100);
+  assert.strictEqual(screen.state.settings.track, 'monaco');
+  assert.strictEqual(screen.track.name, 'Orta — Monaco Virajları');
+  assert.notStrictEqual(screen.car.y, before);
+});
+
+test('↺ arabayı start gerisine koyar ve kısa süre hayalet yapar', async (t) => {
+  const { join, host } = await setup(t);
+  const screen = await host();
+  const phone = await join('a');
+  await sleep(100);
+  const startX = screen.car.x;
+  phone.socket.emit('input', { gas: true });
+  await sleep(400);
+  phone.socket.emit('input', {});
+  phone.socket.emit('reset');
+  await sleep(150);
+  assert.ok(Math.abs(screen.car.x - startX) < 5);
+  assert.strictEqual(screen.car.ghost, true);
+  await sleep(1600);
+  assert.strictEqual(screen.car.ghost, false);
 });
 
 test('girdi yalnız gerçek boolean kabul eder', () => {

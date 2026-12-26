@@ -75,7 +75,8 @@ const header = $('name');
 const menu = $('menu');
 const nameInput = $('nameInput');
 let you = null;
-let room = { phase: 'lobby', chaos: true, autoGas: false };
+let room = { phase: 'lobby', chaos: true, autoGas: false, track: 'oval', tracks: [] };
+let wrong = false;
 
 function loadName() {
   try { return localStorage.getItem('name') || ''; } catch { return ''; }
@@ -94,6 +95,10 @@ function render() {
   }
   pad.hidden = !driving;
   $('gas').hidden = room.autoGas;
+  $('reset').hidden = !(driving && (lobby || room.phase === 'racing'));
+  const current = room.tracks.find((t) => t.id === room.track);
+  $('track').hidden = !(moderator && lobby);
+  $('track').textContent = current ? `Pist: ${current.name} ▸` : 'Pist';
   menu.hidden = !(role && role !== 'replaced' && (lobby || (over && moderator)));
   nameInput.hidden = !lobby;
   if (you && document.activeElement !== nameInput) nameInput.value = you.name || '';
@@ -112,7 +117,9 @@ function render() {
   else if (role === 'driver') {
     status = { lobby: moderator ? 'Moderatör sensin' : 'Moderatör başlatacak', countdown: 'Hazır ol…', racing: 'Yarış başladı!', finished: 'Yarış bitti!' }[room.phase];
   }
-  statusEl.textContent = status;
+  const warn = wrong && driving && room.phase === 'racing';
+  statusEl.textContent = warn ? '↩ TERS YÖN' : status;
+  statusEl.classList.toggle('wrong', warn);
 }
 
 // touchstart engellendiği için telefonda 'click' oluşmaz, pointerup kullanılır.
@@ -120,6 +127,32 @@ const tap = (id, action) => $(id).addEventListener('pointerup', () => { nameInpu
 tap('start', () => socket.emit('race:start'));
 tap('toLobby', () => socket.emit('race:lobby'));
 for (const key of ['chaos', 'autoGas']) tap(key, () => socket.emit('settings', { [key]: !room[key] }));
+
+tap('track', () => {
+  const next = room.tracks[(room.tracks.findIndex((t) => t.id === room.track) + 1) % room.tracks.length];
+  if (next) socket.emit('settings', { track: next.id });
+});
+tap('reset', () => socket.emit('reset'));
+
+// Düzen tercihi telefonda saklanır.
+let swapped = false;
+try { swapped = localStorage.getItem('swap') === '1'; } catch { /* gizli mod */ }
+pad.classList.toggle('swap', swapped);
+tap('swap', () => {
+  releaseAll();
+  swapped = !swapped;
+  pad.classList.toggle('swap', swapped);
+  try { localStorage.setItem('swap', swapped ? '1' : '0'); } catch { /* gizli mod */ }
+});
+
+socket.on('hud', (hud) => {
+  $('nitro').style.setProperty('--fill', `${Math.round(hud.nitro * 100)}%`);
+  if (hud.wrong !== wrong) {
+    wrong = hud.wrong;
+    if (wrong && navigator.vibrate) navigator.vibrate(80);
+    render();
+  }
+});
 
 nameInput.addEventListener('input', () => {
   const name = nameInput.value.trim();

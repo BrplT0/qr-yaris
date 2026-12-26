@@ -5,14 +5,16 @@ const http = require('node:http');
 const express = require('express');
 const { Server } = require('socket.io');
 const QRCode = require('qrcode');
-const { createCar, stepCar, collideCars, isDrifting } = require('./game/physics');
-const { OVAL } = require('./game/tracks');
-const { LAPS, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
+const { CAR, createCar, stepCar, collideCars, isDrifting } = require('./game/physics');
+const { TRACKS } = require('./game/tracks');
+const { LAPS, isWrongWay, resetRacer, gridSlot, createLobby, createRace, updateRacer, tickRace, standings } = require('./game/race');
 const { pickColor } = require('./game/colors');
 const { joinUrl, lanIp } = require('./game/join-url');
 
 const TICK_MS = 1000 / 60;
 const NAME_MAX = 10;
+const RESET_GHOST_MS = 1500;
+const TRACK_LIST = Object.values(TRACKS).map(({ id, name }) => ({ id, name }));
 const NO_INPUT = Object.freeze({ gas: false, left: false, right: false, nitro: false });
 
 function cleanInput(raw) {
@@ -28,7 +30,6 @@ function cleanName(raw) {
 function createGameServer({
   graceMs = 5000, inputTimeoutMs = 500, countdownMs = 3000, laps = LAPS, publicUrl = process.env.PUBLIC_URL,
 } = {}) {
-  const track = OVAL;
   const app = express();
   const server = http.createServer(app);
   const io = new Server(server, { pingInterval: 2000, pingTimeout: 3000 });
@@ -40,7 +41,8 @@ function createGameServer({
 
   // playerId -> oyuncu; Map sırası katılım sırasıdır (moderatör devri buna göre).
   const players = new Map();
-  const settings = { chaos: true, autoGas: false };
+  const settings = { chaos: true, autoGas: false, track: 'oval' };
+  let track = TRACKS.oval;
   let moderatorId = null;
   let race = createLobby();
   let sparks = [];
@@ -48,7 +50,17 @@ function createGameServer({
   let sentRoom = '';
 
   const connected = (p) => io.sockets.sockets.has(p.socketId);
-  const roomInfo = () => ({ phase: race.phase, ...settings });
+  const roomInfo = () => ({ phase: race.phase, ...settings, tracks: TRACK_LIST });
+  const trackInfo = () => {
+    const { name, theme, panelY, points, halfWidth, shoulder } = track;
+    return { name, theme, panelY, points, halfWidth, shoulder };
+  };
+
+  function resetCarState(p) {
+    p.nitro = 0;
+    p.ghost = 0;
+    p.boost = false;
+  }
 
   // Değişen bilgiyi telefonlara bir kez gönderir.
   function announce() {
@@ -75,6 +87,7 @@ function createGameServer({
     [...players.values()].forEach((p, i) => {
       const slot = gridSlot(track, i);
       p.car = createCar(slot.x, slot.y, slot.angle);
+      resetCarState(p);
     });
   }
 
@@ -124,6 +137,10 @@ function createGameServer({
       inputAt: 0,
       removeTimer: null,
       sent: '',
+      hud: '',
+      nitro: 0,
+      ghost: 0,
+      boost: false,
     };
     players.set(playerId, player);
     if (!moderatorId) moderatorId = playerId;
@@ -147,9 +164,7 @@ function createGameServer({
 
     socket.on('host:join', async (data) => {
       socket.join('host');
-      socket.emit('track', {
-        name: track.name, points: track.points, halfWidth: track.halfWidth, shoulder: track.shoulder,
-      });
+      socket.emit('track', trackInfo());
       const url = joinUrl({ publicUrl, origin: data && data.origin, ip: lanIp(), port: server.address().port });
       try {
         const qr = url ? await QRCode.toDataURL(url, { margin: 2, width: 360 }) : null;
@@ -174,6 +189,7 @@ function createGameServer({
         player.socketId = socket.id;
         player.input = NO_INPUT;
         player.sent = '';
+        player.hud = '';
       } else {
         addPlayer(socket, playerId, cleanName(data.name));
       }
@@ -191,14 +207,32 @@ function createGameServer({
 
     socket.on('settings', (data) => {
       if (!allowed() || race.phase !== 'lobby' || !data) return;
-      for (const key of Object.keys(settings)) {
+      for (const key of ['chaos', 'autoGas']) {
         if (typeof data[key] === 'boolean') settings[key] = data[key];
+      }
+      if (typeof data.track === 'string' && Object.hasOwn(TRACKS, data.track) && data.track !== settings.track) {
+        settings.track = data.track;
+        track = TRACKS[data.track];
+        placeOnGrid();
+        io.to('host').emit('track', trackInfo());
       }
       announce();
     });
 
     socket.on('race:start', () => { if (allowed()) startRace(); });
     socket.on('race:lobby', () => { if (allowed()) backToLobby(); });
+
+    // ↺: son checkpoint'e koy, kısa süre hayalet.
+    socket.on('reset', () => {
+      const p = me();
+      if (!p || !p.car || p.ghost > 0 || (race.phase !== 'lobby' && race.phase !== 'racing') || isDone(p)) return;
+      const point = race.phase === 'lobby'
+        ? gridSlot(track, [...players.values()].indexOf(p))
+        : resetRacer(track, race, p.playerId);
+      if (!point) return;
+      p.car = createCar(point.x, point.y, point.angle);
+      p.ghost = RESET_GHOST_MS;
+    });
 
     socket.on('input', (data) => {
       const player = me();
@@ -228,23 +262,44 @@ function createGameServer({
       let input = p.input;
       if (isDone(p)) input = NO_INPUT;
       else if (settings.autoGas && race.phase === 'racing' && connected(p)) input = { ...input, gas: true };
-      p.car = stepCar(p.car, input, ms / 1000, track);
+      p.boost = input.nitro && p.nitro > 0;
+      p.car = stepCar(p.car, { ...input, boost: p.boost }, ms / 1000, track);
+      // Depo yalnız driftle dolar.
+      if (p.boost) p.nitro = Math.max(0, p.nitro - CAR.nitroUse * (ms / 1000));
+      else if (isDrifting(p.car)) p.nitro = Math.min(1, p.nitro + CAR.nitroFill * (ms / 1000));
+      p.ghost = Math.max(0, p.ghost - ms);
     }
     if (settings.chaos && race.phase === 'racing') {
       // Kopan (hayalet) ve bitiren arabalar çarpışmaz.
-      const solid = driving.filter((p) => connected(p) && !isDone(p));
+      const solid = driving.filter((p) => connected(p) && !isDone(p) && p.ghost <= 0);
       const { cars, hits } = collideCars(solid.map((p) => p.car));
       solid.forEach((p, i) => { p.car = cars[i]; });
       sparks.push(...hits);
     }
-    for (const p of driving) updateRacer(track, race, p.playerId, p.car);
+    for (const p of driving) updateRacer(track, race, p.playerId, p.car, ms);
+  }
+
+  const wrongWay = (p) => {
+    const racer = race.racers.get(p.playerId);
+    return race.phase === 'racing' && racer !== undefined && racer.finishTime === null && isWrongWay(racer);
+  };
+
+  // Telefona nitro deposu ve ters yön uyarısı (değişince).
+  function sendHud() {
+    for (const p of players.values()) {
+      const hud = { nitro: Math.round(p.nitro * 20) / 20, wrong: wrongWay(p) };
+      const key = JSON.stringify(hud);
+      if (key === p.hud) continue;
+      p.hud = key;
+      io.to(p.socketId).emit('hud', hud);
+    }
   }
 
   function snapshot() {
     const list = [...players.values()];
     return {
       cars: list.filter((p) => p.car).map((p) => ({
-        id: p.id, x: p.car.x, y: p.car.y, angle: p.car.angle, ghost: !connected(p), name: p.name, color: p.color,
+        id: p.id, x: p.car.x, y: p.car.y, angle: p.car.angle, ghost: !connected(p) || p.ghost > 0, boost: p.boost, wrong: wrongWay(p), name: p.name, color: p.color,
         speed: Math.hypot(p.car.vx, p.car.vy), drift: isDrifting(p.car),
       })),
       players: list.map((p) => ({
@@ -284,7 +339,8 @@ function createGameServer({
     }
     announce();
 
-    if (++tick % 2 === 0) {
+    if (++tick % 6 === 0) sendHud();
+    if (tick % 2 === 0) {
       io.to('host').volatile.emit('state', snapshot());
       sparks = [];
     }
